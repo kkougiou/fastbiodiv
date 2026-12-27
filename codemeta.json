@@ -1,0 +1,29 @@
+{
+  "@context": "https://w3id.org/codemeta/3.0",
+  "@type": "SoftwareSourceCode",
+  "name": "fastbiodiv",
+  "description": "Compiled C++17 and optional OpenMP engines for spatial macroecology, phylogenetic endemism, functional diversity, and bioregionalization with modern 'terra', 'sf', and 'ape' workflows. Operates natively on 64-bit bit-packed range cubes ('esm_cube') as well as 'terra' SpatRaster stacks and binary matrices. Computes species richness, SESAM probability-ranking community assembly, Faith's and proportional phylogenetic diversity, within-domain and external full-range weighted and phylogenetic endemism with exact branch-union bounds, continuous probabilistic alpha diversity and dequantized CANAPE, temporal and moving-window spatial taxonomic and phylogenetic beta diversity, pairwise beta and bioregion clustering with fuzzy memberships and indicator values, fixed-marginal bitwise and spatially tiled Curveball CANAPE, phylogenetic and functional standardized effect sizes, functional diversity metrics, zeta diversity decay, single-pass Union-Find landscape fragmentation, conditional-permutation Getis-Ord Gi* hotspot transitions, exact polygon-intersection protected-area coverage, 'multiPhylo' posterior CANAPE and SES, paired temporal endemism change, evolutionary diversification rates, phenotypic disparity, and sister-taxon phylogeographic contact zones.",
+  "softwareVersion": "2.3.1",
+  "license": "https://spdx.org/licenses/GPL-3.0-only",
+  "codeRepository": "https://github.com/kkougiou/fastbiodiv",
+  "url": "https://kkougiou.github.io/fastbiodiv",
+  "issueTracker": "https://github.com/kkougiou/fastbiodiv/issues",
+  "programmingLanguage": [
+    "R",
+    "C++"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "@id": "https://orcid.org/0000-0002-6938-3025",
+      "givenName": "Konstantinos",
+      "familyName": "Kougioumoutzis",
+      "email": "kkougiou@aua.gr"
+    }
+  ],
+  "keywords": [
+    "spatial macroecology",
+    "phylogenetic diversity",
+    "bioregionalisation"
+  ]
+}

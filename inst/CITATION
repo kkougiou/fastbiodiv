@@ -1,0 +1,19 @@
+bibentry(
+  bibtype = "Manual",
+  header  = "To cite fastbiodiv in publications, please use:",
+  title   = "fastbiodiv: Fast Spatial Macroecology, Phylogenetics, and Bioregionalization",
+  author  = person("Konstantinos", "Kougioumoutzis", email = "kkougiou@aua.gr",
+                   comment = c(ORCID = "0000-0002-6938-3025")),
+  year    = "2026",
+  note    = paste("R package version", meta$Version),
+  url     = "https://github.com/kkougiou/fastbiodiv",
+  footer  = paste(
+    "Please cite the upstream software and methods used in your analysis.",
+    "Comparative references include phyloregion (Daru et al., 2020), phylospatial (Kling, 2025, Methods Ecol. Evol.) and nullcat (Kling, 2025, R package),",
+    "SESraster (Heming, Mota & Alves-Ferreira, 2024), RRgeo (Mondanaro et al., 2025),",
+    "phyloraster (Alves-Ferreira et al., 2024), epm (Title et al., 2022),",
+    "ecospat (Di Cola et al., 2017; Broennimann et al., 2026), canaper (Nitta et al., 2023), picante (Kembel et al., 2010),",
+    "divraster (Mota et al., 2023), landscapemetrics (Hesselbarth et al., 2019),",
+    "spdep (Bivand & Wong, 2018), FD (Lalibert\u00e9 & Legendre, 2010; Lalibert\u00e9 et al., 2026) and sfdep (Parry & Locke, 2024)."
+  )
+)

@@ -1,0 +1,83 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='590.40pt' height='288.00pt' viewBox='0 0 590.40 288.00'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: #FFFFFF;'/>
+<defs>
+  <clipPath id='cpMC4wMHw1OTAuNDB8MC4wMHwyODguMDA='>
+    <rect x='0.00' y='0.00' width='590.40' height='288.00' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHw1OTAuNDB8MC4wMHwyODguMDA=)'>
+<rect x='0.000000000000064' y='0.00' width='590.40' height='288.00' style='stroke-width: 1.18; stroke: none; fill: #FFFFFF;' />
+</g>
+<defs>
+  <clipPath id='cpODMuOTF8NTc0LjQ2fDQ5LjU2fDI1MC4yMg=='>
+    <rect x='83.91' y='49.56' width='490.55' height='200.67' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpODMuOTF8NTc0LjQ2fDQ5LjU2fDI1MC4yMg==)'>
+<rect x='83.91' y='49.56' width='490.55' height='200.67' style='stroke-width: 1.18; stroke: none; fill: #FFFFFF;' />
+<polyline points='98.55,250.22 98.55,49.56 ' style='stroke-width: 1.18; stroke: #EBEBEB; stroke-linecap: butt;' />
+<polyline points='252.60,250.22 252.60,49.56 ' style='stroke-width: 1.18; stroke: #EBEBEB; stroke-linecap: butt;' />
+<polyline points='406.65,250.22 406.65,49.56 ' style='stroke-width: 1.18; stroke: #EBEBEB; stroke-linecap: butt;' />
+<polyline points='560.70,250.22 560.70,49.56 ' style='stroke-width: 1.18; stroke: #EBEBEB; stroke-linecap: butt;' />
+<rect x='83.91' y='207.78' width='490.55' height='38.59' style='stroke-width: 1.18; stroke: none; stroke-linecap: butt; stroke-linejoin: miter; fill: #F6F5F0;' />
+<rect x='83.91' y='130.60' width='490.55' height='38.59' style='stroke-width: 1.18; stroke: none; stroke-linecap: butt; stroke-linejoin: miter; fill: #F6F5F0;' />
+<rect x='83.91' y='53.42' width='490.55' height='38.59' style='stroke-width: 1.18; stroke: none; stroke-linecap: butt; stroke-linejoin: miter; fill: #F6F5F0;' />
+<line x1='117.77' y1='227.07' x2='98.55' y2='227.07' style='stroke-width: 2.13; stroke: #6E7F7B; stroke-linecap: butt;' />
+<line x1='133.84' y1='188.48' x2='98.55' y2='188.48' style='stroke-width: 2.13; stroke: #6E7F7B; stroke-linecap: butt;' />
+<line x1='117.41' y1='149.89' x2='98.55' y2='149.89' style='stroke-width: 2.13; stroke: #6E7F7B; stroke-linecap: butt;' />
+<line x1='133.00' y1='111.30' x2='437.12' y2='111.30' style='stroke-width: 2.13; stroke: #6E7F7B; stroke-linecap: butt;' />
+<line x1='129.43' y1='72.71' x2='464.63' y2='72.71' style='stroke-width: 2.13; stroke: #6E7F7B; stroke-linecap: butt;' />
+<circle cx='117.77' cy='227.07' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='133.84' cy='188.48' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='117.41' cy='149.89' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='133.00' cy='111.30' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='129.43' cy='72.71' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='98.55' cy='227.07' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<circle cx='98.55' cy='188.48' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<circle cx='98.55' cy='149.89' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<circle cx='437.12' cy='111.30' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<circle cx='464.63' cy='72.71' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<text x='128.83' y='230.45' style='font-size: 9.82px;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='61.45px' lengthAdjust='spacingAndGlyphs'>0.0% (0.0 km²)</text>
+<text x='144.90' y='191.86' style='font-size: 9.82px;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='61.45px' lengthAdjust='spacingAndGlyphs'>0.0% (0.0 km²)</text>
+<text x='128.47' y='153.27' style='font-size: 9.82px;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='61.45px' lengthAdjust='spacingAndGlyphs'>0.0% (0.0 km²)</text>
+<text x='449.95' y='114.68' style='font-size: 9.82px;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='71.27px' lengthAdjust='spacingAndGlyphs'>44.0% (19.8 km²)</text>
+<text x='477.46' y='76.09' style='font-size: 9.82px;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='71.27px' lengthAdjust='spacingAndGlyphs'>47.5% (21.4 km²)</text>
+</g>
+<g clip-path='url(#cpMC4wMHw1OTAuNDB8MC4wMHwyODguMDA=)'>
+<text x='78.44' y='230.43' text-anchor='end' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='70.47px' lengthAdjust='spacingAndGlyphs'>PA Central Hills</text>
+<text x='78.44' y='191.84' text-anchor='end' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='37.11px' lengthAdjust='spacingAndGlyphs'>PA Dikti</text>
+<text x='78.44' y='153.25' text-anchor='end' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='63.22px' lengthAdjust='spacingAndGlyphs'>PA West Coast</text>
+<text x='78.44' y='114.66' text-anchor='end' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='53.14px' lengthAdjust='spacingAndGlyphs'>PA Psiloritis</text>
+<text x='78.44' y='76.07' text-anchor='end' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='56.12px' lengthAdjust='spacingAndGlyphs'>PA Lefka Ori</text>
+<text x='98.55' y='262.41' text-anchor='middle' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='4.88px' lengthAdjust='spacingAndGlyphs'>0</text>
+<text x='252.60' y='262.41' text-anchor='middle' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='9.75px' lengthAdjust='spacingAndGlyphs'>20</text>
+<text x='406.65' y='262.41' text-anchor='middle' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='9.75px' lengthAdjust='spacingAndGlyphs'>40</text>
+<text x='560.70' y='262.41' text-anchor='middle' style='font-size: 9.76px;fill: #4D4D4D; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='9.75px' lengthAdjust='spacingAndGlyphs'>60</text>
+<text x='329.18' y='276.60' text-anchor='middle' style='font-size: 12.20px; font-weight: bold;fill: #12201E; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='327.31px' lengthAdjust='spacingAndGlyphs'>Exact polygon-intersection share of Crete tier protected (%)</text>
+<circle cx='221.30' cy='22.69' r='4.12' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #6E7F7B;' />
+<circle cx='342.31' cy='22.69' r='4.44' style='stroke-width: 0.78; stroke: #FFFFFF; fill: #1D5B53;' />
+<text x='236.01' y='26.05' style='font-size: 9.76px; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='91.58px' lengthAdjust='spacingAndGlyphs'>Background land (%)</text>
+<text x='357.03' y='26.05' style='font-size: 9.76px; font-family: "Palatino Linotype", "TeX Gyre Pagella", "Palatino", Georgia, serif;' textLength='88.69px' lengthAdjust='spacingAndGlyphs'>Top-10% refugia (%)</text>
+</g>
+</g>
+</svg>

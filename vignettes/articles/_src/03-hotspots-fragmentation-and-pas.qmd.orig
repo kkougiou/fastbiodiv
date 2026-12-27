@@ -1,0 +1,625 @@
+---
+title: "3. Hotspots, Getis-Ord Gi* transitions, fragmentation, and protected areas"
+format: html
+---
+
+::: {.callout-note}
+## Virtual Crete Flora teaching dataset
+All species ranges (`Creta_orophila`, `Creta_samariae`, `Creta_psiloritica`, and the other nine `Creta_*` taxa), climate projections, and five protected-area polygons (`crete_reserves`) used in this guide are **virtual (simulated)** teaching datasets built on 250 m Crete topography (`EPSG:2100`, Greek Grid). They are not real Cretan endemic plants or official Natura 2000 boundaries.
+
+**Crete elevation data**
+
+produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM™-90.
+
+GPL-3 covers the package code. The Copernicus licence governs the elevation data and their derivatives. If you grant others the right to distribute the original or modified data or communicate them to the public, you must bind them to Article 6(a)–(d), including the applicable source and liability notices and the prohibition on implying official endorsement.
+:::
+
+Translating spatial diversity maps into regional reserve evaluation requires four operational steps:
+
+1. **Percentile hotspots and climate-persistent refugia (`biodiv_hotspots()`):** intersecting top-10% and top-20% richness and phylogenetic endemism tiers across Present and `SSP585`.
+2. **Statistical spatial clustering (`biodiv_gstar()`, `biodiv_gstar_transitions()`, `biodiv_gstar_consensus()`):** testing local Getis-Ord $G_i^*$ clusters with Benjamini-Hochberg FDR adjustment, tracking persistent versus emerging and lost hotspots, and measuring richness-versus-endemism overlap.
+3. **Landscape fragmentation (`biodiv_fragmentation()`):** scanning connected habitat patches and effective mesh size (`MESH_ha`) across species in one compiled Union-Find pass.
+4. **Planar polygon-intersection reserve coverage (`biodiv_pa_coverage()`):** quantifying projected polygon-intersection area of each biodiversity tier falling inside protected areas without centroid rounding error.
+
+## 1. Load Crete data, probabilistic alpha surfaces, and relief
+
+First we attach the packages and load the Crete predictors, relief DEM, virtual community probabilities, phylogeny, coastline, and synthetic reserves.
+
+```{r}
+library(fastbiodiv)
+library(fastrelief)
+library(esmverse)
+library(terra)
+library(sf)
+library(ape)
+library(ggplot2)
+library(patchwork)
+
+font_fam <- if (.Platform$OS.type == "windows" &&
+                file.exists("C:/Windows/Fonts/pala.ttf")) {
+  "Palatino Linotype"
+} else {
+  "serif"
+}
+
+env <- crete_load_env(include_relief = TRUE)
+data("crete_community_probs", "crete_tree", "crete_reserves",
+     "crete_boundary", package = "esmverse")
+```
+
+Next we construct the Present and `SSP585` rasters, compute probabilistic alpha diversity (`alpha_cur`, `alpha_fut`), pack binary range cubes (`cube_cur`, `cube_fut`), and precompute the 250 m SwissTopo/Imhof Crete relief base (`rel_crete`).
+
+```{r}
+build_comm_raster <- function(mat, template, cells) {
+  layers <- lapply(seq_len(ncol(mat)), function(j) {
+    r <- terra::rast(template)
+    vals <- rep(NA_real_, terra::ncell(r))
+    vals[cells] <- mat[, j]
+    terra::values(r) <- vals
+    names(r) <- colnames(mat)[j]
+    r
+  })
+  do.call(c, layers)
+}
+
+land_cells <- crete_community_probs$cells
+tmpl <- env$current[[1L]]
+cur_prob <- build_comm_raster(
+  crete_community_probs$present, tmpl, land_cells
+)
+fut_prob <- build_comm_raster(
+  crete_community_probs$future_ssp585, tmpl, land_cells
+)
+
+alpha_cur <- biodiv_alpha_prob(
+  cur_prob, tree = crete_tree, as_raster = TRUE, n_threads = 1L
+)
+alpha_fut <- biodiv_alpha_prob(
+  fut_prob, tree = crete_tree, as_raster = TRUE, n_threads = 1L
+)
+cube_cur <- biodiv_as_cube(
+  cur_prob >= 0.25, valid_cells = land_cells,
+  binary_policy = "strict_binary"
+)
+cube_fut <- biodiv_as_cube(
+  fut_prob >= 0.25, valid_cells = land_cells,
+  binary_policy = "strict_binary"
+)
+
+rel_crete <- biodiv_relief(
+  env$relief,
+  relief_style = "hypso_swiss",
+  sea_style = "coastal",
+  z_factor = 3.2,
+  shade_k = c(0.24, 0.92),
+  local_relief_radius_m = 3000,
+  n_threads = 1L
+)
+
+crete_places <- data.frame(
+  x = c(501000, 579000, 643000, 570000, 560000),
+  y = c(3910000, 3897000, 3889000, 3944000, 3856000),
+  label = c("Lefka Ori", "Mt. Psiloritis", "Mt. Dikti",
+            "Cretan Sea", "Libyan Sea"),
+  fontface = c("bold", "bold", "bold", "italic", "italic"),
+  colour = c("#111827", "#111827", "#111827", "#24476B", "#24476B"),
+  size = c(3.1, 3.1, 3.1, 2.8, 2.8),
+  stringsAsFactors = FALSE
+)
+```
+
+## 2. Percentile hotspots and persistent climate refugia
+
+`biodiv_hotspots()` intersects top-10% and top-20% cells of `SR_prob` and `PE_prob` (Prendergast et al., 1993; Williams et al., 1996; Kougioumoutzis et al., 2025) and tracks which baseline hotspot cells remain hotspots under `SSP585` (Keppel et al., 2012). Using continuous probabilistic alpha prevents integer richness ties at percentile cutoffs.
+
+```{r}
+hs <- biodiv_hotspots(
+  baseline = list(
+    SR = alpha_cur$raster[["SR_prob"]],
+    PE = alpha_cur$raster[["PE_prob"]]
+  ),
+  futures = list(
+    SSP585 = list(
+      SR = alpha_fut$raster[["SR_prob"]],
+      PE = alpha_fut$raster[["PE_prob"]]
+    )
+  ),
+  top_pcts = c(10, 20),
+  combine = "intersect",
+  as_raster = TRUE
+)
+
+hs_tier <- terra::rast(tmpl)
+tier_vals <- rep(NA_integer_, terra::ncell(hs_tier))
+tier_vals[land_cells] <- 1L
+v20 <- terra::values(hs$raster[["hotspot_L20"]], mat = FALSE)
+v10 <- terra::values(hs$raster[["hotspot_L10"]], mat = FALSE)
+vref <- terra::values(hs$raster[["refugia_L10"]], mat = FALSE)
+tier_vals[!is.na(v20) & v20 == 1] <- 2L
+tier_vals[!is.na(v10) & v10 == 1] <- 3L
+tier_vals[!is.na(vref) & vref == 1] <- 4L
+terra::values(hs_tier) <- tier_vals
+names(hs_tier) <- "hotspot_tier"
+```
+
+```{r}
+#| echo: false
+#| results: asis
+tbl_hs_slots <- data.frame(
+  `Slot / Call` = c(
+    "`hs$thresholds`", "`hs$hotspots` / `hs$refugia`",
+    "`hs$summary`", "`hs$raster`"
+  ),
+  `Type & size` = c(
+    sprintf("numeric matrix (%d x %d)", nrow(hs$thresholds), ncol(hs$thresholds)),
+    sprintf("logical matrix (%d x %d)", nrow(hs$hotspots), ncol(hs$hotspots)),
+    sprintf("data.frame (%d x %d)", nrow(hs$summary), ncol(hs$summary)),
+    sprintf("SpatRaster (%d layers)", terra::nlyr(hs$raster))
+  ),
+  Description = c(
+    "Top-10% and top-20% cutoff values calculated for SR_prob and PE_prob.",
+    "Logical indicator matrices for baseline intersection hotspots and refugia.",
+    "Tier-by-tier cell counts and percentage of baseline hotspots retained.",
+    "SpatRaster of hotspot_L10, hotspot_L20, refugia_L10, refugia_L20, persistence."
+  ),
+  check.names = FALSE
+)
+cat(paste(knitr::kable(tbl_hs_slots, format = "pipe"), collapse = "\n"), "\n")
+```
+
+```{r}
+#| echo: false
+#| results: asis
+hs_show <- hs$summary[
+  , c("tier", "top_pct", "n_hotspot_cells", "n_refugia_cells", "pct_retained")
+]
+hs_show$pct_retained <- round(hs_show$pct_retained, 1)
+names(hs_show) <- c(
+  "Tier", "Top percentile (%)", "Baseline hotspots",
+  "Persistent refugia", "Retained under SSP585 (%)"
+)
+cat(paste(knitr::kable(hs_show, format = "pipe", row.names = FALSE), collapse = "\n"), "\n")
+```
+
+Only `r sprintf("%.1f%%", hs$summary$pct_retained[1])` of Crete's top-10% baseline richness-and-endemism hotspots (`r hs$summary$n_refugia_cells[1]` of `r hs$summary$n_hotspot_cells[1]` cells) persist as top-10% refugia under `SSP585`, concentrating long-term persistence onto the highest flanks of Lefka Ori, Mt. Psiloritis, and Mt. Dikti:
+
+```{r}
+#| label: map-hotspots
+#| code-fold: true
+#| code-summary: "Show hotspot tiers and reserves map code"
+#| fig.width: 7.8
+#| fig.height: 4.3
+#| fig.cap: "Richness-and-endemism hotspot tiers and SSP585 climate-persistent refugia across Crete draped over 250 m SwissTopo relief, overlaid with synthetic reserve boundaries."
+#| fig-alt: "Categorical Crete map displaying background land, top-20% hotspots, non-refugium top-10% hotspots, and persistent top-10% refugia in deep teal beneath reserve polygon outlines."
+hs_levels <- c(
+  "Background land",
+  "Top 20% hotspot",
+  "Top 10% hotspot",
+  "Top 10% refugium"
+)
+hs_cols <- c(
+  "#DCDAD2", "#F0B973", "#D65A31", "#1B5E58"
+)
+
+biodiv_map_categorical(
+  hs_tier,
+  class_codes = 1:4,
+  class_labels = hs_levels,
+  class_colours = hs_cols,
+  relief = rel_crete,
+  boundary = crete_boundary,
+  overlay_polys = crete_reserves,
+  place_labels = crete_places,
+  overlay_alpha = 0.66,
+  legend_title = "Hotspot & refugium tier",
+  scalebar = TRUE,
+  north_arrow = TRUE,
+  furniture_loc = "bl",
+  font_family = font_fam,
+  n_threads = 1L
+)$plot
+```
+
+## 3. Getis-Ord $G_i^*$ transitions and richness-vs-endemism consensus
+
+The percentile rule uses finite positive values and includes ties at the cutoff. A uniform positive surface flags every eligible cell. An all-zero surface flags none. Intersecting several sets of flags can change the share again. `biodiv_gstar()` tests whether local high or low clusters exceed spatial chance using the Getis-Ord $G_i^*$ statistic (Ord & Getis, 1995) with conditional permutation *p*-values and Benjamini-Hochberg FDR control (`p_adjust = "BH"`; Benjamini & Hochberg, 1995):
+
+$$
+G_i^* = \frac{\sum_{j=1}^{n} w_{ij} x_j - \bar{x} \sum_{j=1}^{n} w_{ij}}{S \sqrt{\frac{n \sum_{j=1}^{n} w_{ij}^2 - \left(\sum_{j=1}^{n} w_{ij}\right)^2}{n - 1}}}
+$$
+
+::: {.callout-tip}
+## Continuous surfaces avoid binary zero-collapse in future transitions
+Running `biodiv_gstar_transitions()` on continuous `PE_prob` surfaces preserves subtle upslope expansion (`Emerging Hotspot`) alongside `Persistent` and `Lost` clusters, whereas binary surfaces can collapse to zero across contracting mountain summits under severe warming.
+:::
+
+```{r}
+gs_pe_cur <- biodiv_gstar(
+  alpha_cur$raster[["PE_prob"]],
+  nsim = 199L, p_adjust = "BH", seed = 401L, n_threads = 1L
+)
+gs_pe_fut <- biodiv_gstar(
+  alpha_fut$raster[["PE_prob"]],
+  nsim = 199L, p_adjust = "BH", seed = 402L, n_threads = 1L
+)
+gs_sr_cur <- biodiv_gstar(
+  alpha_cur$raster[["SR_prob"]],
+  nsim = 199L, p_adjust = "BH", seed = 403L, n_threads = 1L
+)
+
+gs_trans <- biodiv_gstar_transitions(
+  list(Present = gs_pe_cur, SSP585 = gs_pe_fut),
+  use_adjusted = TRUE, as_raster = TRUE
+)
+gs_cons <- biodiv_gstar_consensus(
+  gs_sr_cur, gs_pe_cur,
+  label_a = "Richness (SR)",
+  label_b = "Phylogenetic endemism (PE)"
+)
+```
+
+```{r}
+#| echo: false
+#| results: asis
+gt_show <- gs_trans$summary[
+  gs_trans$summary$n_cells > 0, c("class", "n_cells", "pct")
+]
+gt_show$pct <- round(gt_show$pct, 2)
+names(gt_show) <- c(
+  "Gi* temporal transition class", "Cells (1 km\u00b2)", "Share of Crete (%)"
+)
+cat(paste(knitr::kable(gt_show, format = "pipe", row.names = FALSE), collapse = "\n"), "\n")
+```
+
+```{r}
+#| echo: false
+#| results: asis
+gc_show <- gs_cons$summary
+gc_show$pct <- round(gc_show$pct, 2)
+names(gc_show) <- c(
+  "SR vs PE hotspot consensus", "Cells (1 km\u00b2)", "Share of Crete (%)"
+)
+cat(paste(knitr::kable(gc_show, format = "pipe", row.names = FALSE), collapse = "\n"), "\n")
+```
+
+Jaccard agreement between richness (`SR_prob`) and phylogenetic endemism (`PE_prob`) hotspots is only `r sprintf("%.3f", gs_cons$jaccard)`: protecting richness clusters alone would miss `r gs_cons$summary$n_cells[gs_cons$summary$class == "Phylogenetic endemism (PE) Only"]` km² of statistically significant western and alpine phylogenetic endemism clusters. Switch between tabs below to inspect temporal transitions and spatial consensus:
+
+::: {.panel-tabset}
+
+### Temporal `PE_prob` $G_i^*$ transitions
+
+```{r}
+#| label: map-gstar-trans
+#| code-fold: true
+#| code-summary: "Show Getis-Ord Gi* transitions map code"
+#| fig.width: 7.8
+#| fig.height: 4.3
+#| fig.cap: "BH-adjusted Getis-Ord Gi* phylogenetic endemism (PE_prob) hotspot transitions between Present and SSP585 mapped via biodiv_map_gstar() over 250 m SwissTopo relief."
+#| fig-alt: "Map of Crete showing Persistent Hotspots on Lefka Ori and Mt. Psiloritis, Emerging Hotspots expanding upslope, Lost Hotspots on lower flanks, and Coldspots across lowlands."
+biodiv_map_gstar(
+  gs_trans, relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, overlay_alpha = 0.66,
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+```
+
+### Richness (`SR`) vs endemism (`PE`) consensus
+
+```{r}
+#| label: map-gstar-cons
+#| code-fold: true
+#| code-summary: "Show Gi* consensus map code"
+#| fig.width: 7.8
+#| fig.height: 4.3
+#| fig.cap: "Four-way spatial consensus between BH-adjusted Getis-Ord Gi* hotspots of probabilistic species richness (SR) and phylogenetic endemism (PE) on Crete."
+#| fig-alt: "Map of Crete contrasting cells that are hotspots for both richness and phylogenetic endemism against cells significant for richness only or phylogenetic endemism only."
+cons_r <- biodiv_to_raster(
+  as.integer(gs_cons$class), cube_cur, layer_names = "consensus"
+)
+cons_lvls <- levels(gs_cons$class)
+cons_cols <- c("#1B5E58", "#E69F00", "#604D99", "#DCDAD2")
+
+biodiv_map_categorical(
+  cons_r,
+  class_codes = seq_along(cons_lvls),
+  class_labels = cons_lvls,
+  class_colours = cons_cols,
+  relief = rel_crete,
+  boundary = crete_boundary,
+  place_labels = crete_places,
+  overlay_alpha = 0.66,
+  legend_title = "Gi* hotspot consensus: Richness (SR) vs Endemism (PE)",
+  scalebar = TRUE,
+  north_arrow = TRUE,
+  furniture_loc = "bl",
+  font_family = font_fam,
+  n_threads = 1L
+)$plot
+```
+
+:::
+
+## 4. Landscape fragmentation under climate warming
+
+`biodiv_fragmentation()` runs a compiled single-pass Union-Find scan (`directions = 8L`) across every species in a range cube, returning eleven FRAGSTATS-aligned class metrics (Jaeger, 2000; McGarigal et al., 2012; Hesselbarth et al., 2019), including patch count (`NP`), largest patch index (`Largest_Patch_Index_pct`), and effective mesh size (`MESH_ha`).
+
+```{r}
+frag_cur <- biodiv_fragmentation(
+  cube_cur, directions = 8L, n_threads = 1L
+)
+frag_fut <- biodiv_fragmentation(
+  cube_fut, directions = 8L, n_threads = 1L
+)
+```
+
+```{r}
+#| echo: false
+#| results: asis
+frag_cmp <- merge(
+  frag_cur[, c("species", "NP", "Mean_Patch_Area_ha",
+               "Largest_Patch_Index_pct", "MESH_ha")],
+  frag_fut[, c("species", "NP", "Mean_Patch_Area_ha",
+               "Largest_Patch_Index_pct", "MESH_ha")],
+  by = "species", suffixes = c("_cur", "_fut"), sort = FALSE
+)
+frag_cmp <- frag_cmp[order(-frag_cmp$MESH_ha_cur), ]
+for (cn in names(frag_cmp)) {
+  if (is.numeric(frag_cmp[[cn]])) frag_cmp[[cn]] <- round(frag_cmp[[cn]], 1)
+}
+names(frag_cmp) <- c(
+  "Species", "Patches (Cur)", "Mean ha (Cur)", "LPI % (Cur)", "MESH ha (Cur)",
+  "Patches (Fut)", "Mean ha (Fut)", "LPI % (Fut)", "MESH ha (Fut)"
+)
+cat(paste(knitr::kable(frag_cmp, format = "pipe", row.names = FALSE), collapse = "\n"), "\n")
+```
+
+Plotting Present versus `SSP585` effective mesh size (`MESH_ha`) as horizontal connected tracks reveals steep habitat breakup across all 12 virtual taxa, with alpine endemics losing nearly all connected patch area:
+
+```{r}
+#| label: plot-frag
+#| dev: svglite
+#| code-fold: true
+#| code-summary: "Show fragmentation dot-track chart code"
+#| fig.width: 8.2
+#| fig.height: 5.0
+#| fig.cap: "Horizontal connected dot-track comparing effective mesh size (MESH, hectares on a zero-safe pseudo-log scale) between Present (teal) and SSP585 (terracotta) across the 12 Crete virtual species."
+#| fig-alt: "Horizontal connected dot-track on alternating parchment bands showing steep reductions in effective mesh size from Present to SSP585 for every Crete virtual species."
+f_raw <- merge(
+  frag_cur[, c("species", "MESH_ha")],
+  frag_fut[, c("species", "MESH_ha")],
+  by = "species", suffixes = c("_cur", "_fut"), sort = FALSE
+)
+f_ord <- f_raw$species[order(f_raw$MESH_ha_cur)]
+f_raw$species <- factor(f_raw$species, levels = f_ord)
+bg_bands <- data.frame(
+  ymin = seq_along(f_ord) - 0.5,
+  ymax = seq_along(f_ord) + 0.5,
+  shade = seq_along(f_ord) %% 2 == 1
+)
+
+ggplot(f_raw) +
+  geom_rect(
+    data = bg_bands[bg_bands$shade, ],
+    aes(ymin = ymin, ymax = ymax, xmin = -Inf, xmax = Inf),
+    fill = "#F6F5F0", inherit.aes = FALSE
+  ) +
+  geom_segment(
+    aes(x = MESH_ha_fut, xend = MESH_ha_cur, y = species, yend = species),
+    colour = "#6E7F7B", linewidth = 0.95
+  ) +
+  geom_point(
+    aes(x = MESH_ha_cur, y = species, fill = "Present"),
+    shape = 21, colour = "#FFFFFF", size = 3.4, stroke = 0.5
+  ) +
+  geom_point(
+    aes(x = MESH_ha_fut, y = species, fill = "SSP585"),
+    shape = 21, colour = "#FFFFFF", size = 3.4, stroke = 0.5
+  ) +
+  scale_x_continuous(
+    trans = scales::pseudo_log_trans(sigma = 10, base = 10),
+    breaks = c(0, 10, 100, 1000, 10000, 30000),
+    labels = function(z) format(z, big.mark = ",", trim = TRUE)
+  ) +
+  scale_fill_manual(
+    values = c("Present" = "#1D5B53", "SSP585" = "#C85A32")
+  ) +
+  labs(
+    x = "Effective mesh size (MESH, hectares; pseudo-log scale)",
+    y = NULL, fill = NULL
+  ) +
+  theme_minimal(base_size = 12.2, base_family = font_fam) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#FFFFFF", colour = NA),
+    legend.position = "top",
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    axis.text.y = element_text(face = "italic", colour = "#12201E"),
+    axis.title.x = element_text(face = "bold", colour = "#12201E"),
+    plot.margin = ggplot2::margin(8, 16, 8, 8)
+  )
+```
+
+## 5. Planar polygon-intersection protected-area coverage
+
+Raster centroid overlays misclassify narrow mountain reserve boundaries. `biodiv_pa_coverage()` clips raster cells against vector polygons (`crete_boundary`, `crete_reserves`) in the supplied projected `EPSG:2100` (Transverse Mercator) plane and multiplies cell overlap fractions by planar cell area (`dx * dy`) to report projected overlapping area in km² and percentage protected per tier. For studies requiring strict physical land-area parity across wide domains, reproject inputs to an equal-area CRS (such as `EPSG:3035` or a local `LAEA` grid) with validated linear units before calling `biodiv_pa_coverage()`:
+
+```{r}
+pa_layers <- c(
+  list(All_Reserves = sf::st_union(crete_reserves)),
+  stats::setNames(
+    lapply(seq_len(nrow(crete_reserves)), function(i) {
+      sf::st_geometry(crete_reserves[i, ])
+    }),
+    crete_reserves$reserve_id
+  )
+)
+
+pa_cov <- biodiv_pa_coverage(
+  surface_raster = hs_tier,
+  domain_poly = crete_boundary,
+  pa_polys = pa_layers,
+  n_threads = 1L
+)
+```
+
+```{r}
+#| echo: false
+#| results: asis
+tbl_pa_slots <- data.frame(
+  `Slot / Call` = c(
+    "`pa_cov$pa_name`", "`pa_cov$class`", "`pa_cov$n_cells`",
+    "`pa_cov$domain_km2`", "`pa_cov$pa_overlap_km2`", "`pa_cov$pa_coverage_pct`"
+  ),
+  `Type & size` = c(
+    sprintf("character (%d rows)", nrow(pa_cov)),
+    sprintf("integer (%d tiers)", length(unique(pa_cov$class))),
+    "integer", "numeric (km\u00b2)", "numeric (km\u00b2)", "numeric (%)"
+  ),
+  Description = c(
+    "Reserve network label (All_Reserves or each individual protected area).",
+    "Integer tier code matching the input categorical raster.",
+    "Number of 1 km cells belonging to that tier across Crete.",
+    "Projected terrestrial area (km\u00b2) clipped to the coastline polygon in EPSG:2100.",
+    "Projected polygon-intersection area (km\u00b2) falling inside the reserve.",
+    "Protected share (100 * pa_overlap_km2 / domain_km2) in the projected grid."
+  ),
+  check.names = FALSE
+)
+cat(paste(knitr::kable(tbl_pa_slots, format = "pipe"), collapse = "\n"), "\n")
+```
+
+```{r}
+#| echo: false
+#| results: asis
+hs_levels <- c(
+  "Background land",
+  "Top 20% hotspot",
+  "Top 10% hotspot (non-refugium)",
+  "Top 10% climate refugium"
+)
+pa_all <- pa_cov[pa_cov$pa_name == "All_Reserves", ]
+pa_all$Tier <- hs_levels[pa_all$class]
+for (cn in c("domain_km2", "pa_overlap_km2", "pa_coverage_pct")) {
+  pa_all[[cn]] <- round(pa_all[[cn]], 2)
+}
+pa_all_show <- pa_all[
+  , c("Tier", "n_cells", "domain_km2", "pa_overlap_km2", "pa_coverage_pct")
+]
+names(pa_all_show) <- c(
+  "Hotspot / refugium tier", "Cells",
+  "Domain area (km\u00b2)", "Protected area (km\u00b2)", "Coverage (%)"
+)
+cat(paste(knitr::kable(pa_all_show, format = "pipe", row.names = FALSE), collapse = "\n"), "\n")
+```
+
+Across Crete, the five synthetic reserves cover `r sprintf("%.1f%%", pa_all$pa_coverage_pct[pa_all$class == 1L])` of background land versus `r sprintf("%.1f%%", pa_all$pa_coverage_pct[pa_all$class == 4L])` of top-10% climate-persistent refugia (`r sprintf("%.1f", pa_all$pa_overlap_km2[pa_all$class == 4L])` of `r sprintf("%.1f", pa_all$domain_km2[pa_all$class == 4L])` km²), anchored by the three high-massif reserves:
+
+```{r}
+#| label: plot-pa-cov
+#| dev: svglite
+#| code-fold: true
+#| code-summary: "Show individual reserve coverage dot-track code"
+#| fig.width: 8.2
+#| fig.height: 4.0
+#| fig.cap: "Horizontal connected dot-track comparing each synthetic Crete reserve's share of total Crete land (slate) against its share of top-10% SSP585 climate refugia (teal), highlighting mountain reserve enrichment."
+#| fig-alt: "Horizontal connected dot-track on alternating parchment bands comparing each reserve's background land share against its much higher share of top-10% climate refugia."
+pa_ref <- pa_cov[pa_cov$pa_name != "All_Reserves" & pa_cov$class == 4L, ]
+pa_bg  <- pa_cov[pa_cov$pa_name != "All_Reserves" & pa_cov$class == 1L, ]
+pa_cmp <- merge(
+  pa_ref[, c("pa_name", "pa_overlap_km2", "pa_coverage_pct")],
+  pa_bg[, c("pa_name", "pa_coverage_pct")],
+  by = "pa_name", suffixes = c("_ref", "_bg")
+)
+pa_cmp <- pa_cmp[order(pa_cmp$pa_coverage_pct_ref), ]
+pa_cmp$pa_label <- gsub("_", " ", pa_cmp$pa_name, fixed = TRUE)
+pa_cmp$pa_label <- factor(pa_cmp$pa_label, levels = pa_cmp$pa_label)
+bg_pa <- data.frame(
+  ymin = seq_len(nrow(pa_cmp)) - 0.5,
+  ymax = seq_len(nrow(pa_cmp)) + 0.5,
+  shade = seq_len(nrow(pa_cmp)) %% 2 == 1
+)
+
+ggplot(pa_cmp) +
+  geom_rect(
+    data = bg_pa[bg_pa$shade, ],
+    aes(ymin = ymin, ymax = ymax, xmin = -Inf, xmax = Inf),
+    fill = "#F6F5F0", inherit.aes = FALSE
+  ) +
+  geom_segment(
+    aes(
+      x = pa_coverage_pct_bg, xend = pa_coverage_pct_ref,
+      y = pa_label, yend = pa_label
+    ),
+    colour = "#6E7F7B", linewidth = 1.0
+  ) +
+  geom_point(
+    aes(x = pa_coverage_pct_bg, y = pa_label, fill = "Background land (%)"),
+    shape = 21, colour = "#FFFFFF", size = 3.5, stroke = 0.55
+  ) +
+  geom_point(
+    aes(
+      x = pa_coverage_pct_ref, y = pa_label,
+      fill = "Top-10% refugia (%)"
+    ),
+    shape = 21, colour = "#FFFFFF", size = 3.8, stroke = 0.55
+  ) +
+  geom_text(
+    aes(
+      x = pmax(pa_coverage_pct_bg, pa_coverage_pct_ref),
+      y = pa_label,
+      label = sprintf(
+        "%.1f%% (%.1f km\u00b2)", pa_coverage_pct_ref, pa_overlap_km2
+      )
+    ),
+    hjust = -0.18, family = font_fam, size = 3.45, colour = "#12201E"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Background land (%)" = "#6E7F7B",
+      "Top-10% refugia (%)" = "#1D5B53"
+    ),
+    name = NULL
+  ) +
+  scale_x_continuous(expand = expansion(mult = c(0.04, 0.30))) +
+  labs(
+    x = "Exact polygon-intersection share of Crete tier protected (%)",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12.2, base_family = font_fam) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#FFFFFF", colour = NA),
+    legend.position = "top",
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    axis.title.x = element_text(face = "bold", colour = "#12201E"),
+    plot.margin = ggplot2::margin(8, 16, 8, 8)
+  )
+```
+
+## Cite your `fastbiodiv` analysis
+
+Pass any returned `fastbiodiv` result object (such as `hs`, `gs_pe_cur`, or CANAPE and bioregion outputs) directly to `esmverse::esmverse_cite()` to extract verified BibTeX citations for the underlying primary methods, and run `citation("fastbiodiv")` for the package citation itself.
+
+## Practical rules of thumb
+
+- **Combine percentile hotspots with Getis-Ord $G_i^*$:** percentile tiers enforce explicit area targets (`10%`, `20%`), while BH-adjusted $G_i^*$ tests whether spatial clusters exceed permutation noise.
+- **Avoid binary zero-collapse in future transitions:** run `biodiv_gstar_transitions()` on continuous `PE_prob` surfaces to distinguish `Persistent`, `Emerging`, and `Lost` hotspots cleanly.
+- **Track `MESH_ha` alongside total area:** two species with identical total range can differ sharply in patch continuity; `biodiv_fragmentation()` reveals breakup across all taxa in one pass.
+- **Measure reserve overlap with exact projected polygons:** pass equal-area or metric polygons (`EPSG:2100`) to `biodiv_pa_coverage()` so narrow mountain reserves are quantified without centroid bias.
+
+## References
+
+- Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society Series B: Statistical Methodology*, 57(1), 289-300. https://doi.org/10.1111/j.2517-6161.1995.tb02031.x
+- Hesselbarth, M. H. K., Sciaini, M., With, K. A., Wiegand, K., & Nowosad, J. (2019). landscapemetrics: an open-source R tool to calculate landscape metrics. *Ecography*, 42(10), 1648-1657. https://doi.org/10.1111/ecog.04617
+- Jaeger, J. A. G. (2000). Landscape division, splitting index, and effective mesh size: new measures of landscape fragmentation. *Landscape Ecology*, 15(2), 115-130. https://doi.org/10.1023/A:1008129329289
+- Keppel, G., Van Niel, K. P., Wardell-Johnson, G. W., Yates, C. J., Byrne, M., Mucina, L., Schut, A. G. T., Hopper, S. D., & Franklin, S. E. (2012). Refugia: identifying and understanding safe havens for biodiversity under climate change. *Global Ecology and Biogeography*, 21(4), 393-404. https://doi.org/10.1111/j.1466-8238.2011.00686.x
+- Kougioumoutzis, K., Kokkoris, I. P., Trigas, P., Strid, A., & Dimopoulos, P. (2025). Projected Impacts of Climate and Land Use Change on Endemic Plant Distributions in a Mediterranean Island Hotspot: The Case of Evvia (Aegean, Greece). *Climate*, 13(5), 100. https://doi.org/10.3390/cli13050100
+- McGarigal, K., Cushman, S. A., & Ene, E. (2012). *FRAGSTATS v4: Spatial Pattern Analysis Program for Categorical and Continuous Maps*. University of Massachusetts, Amherst.
+- Ord, J. K., & Getis, A. (1995). Local spatial autocorrelation statistics: distributional issues and an application. *Geographical Analysis*, 27(4), 286-306. https://doi.org/10.1111/j.1538-4632.1995.tb00912.x
+- Prendergast, J. R., Quinn, R. M., Lawton, J. H., Eversham, B. C., & Gibbons, D. W. (1993). Rare species, the coincidence of diversity hotspots and conservation strategies. *Nature*, 365(6444), 335-337. https://doi.org/10.1038/365335a0
+- Williams, P., Gibbons, D., Margules, C., Rebelo, A., Humphries, C., & Pressey, R. (1996). A comparison of richness hotspots, rarity hotspots, and complementary areas for conserving diversity of British birds. *Conservation Biology*, 10(1), 155-174. https://doi.org/10.1046/j.1523-1739.1996.10010155.x

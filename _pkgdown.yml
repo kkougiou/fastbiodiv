@@ -1,0 +1,91 @@
+url: https://kkougiou.github.io/fastbiodiv/
+
+code:
+  width: 72
+
+template:
+  package: esmversetemplate
+  bootstrap: 5
+  light-switch: true
+  math-rendering: katex
+  opengraph:
+    image:
+      src: man/figures/logo.png
+      alt: fastbiodiv
+
+navbar:
+  components:
+    articles:
+      text: Articles
+      menu:
+        - text: "1. Alpha diversity, SESAM PRR, CANAPE, SES, and evolutionary rates"
+          href: articles/01-alpha-diversity-and-canape.html
+        - text: "2. Beta diversity, zeta decay, and bioregionalisation"
+          href: articles/02-beta-zeta-and-bioregions.html
+        - text: "3. Hotspots, Getis-Ord Gi* transitions, fragmentation, and protected areas"
+          href: articles/03-hotspots-fragmentation-and-pas.html
+
+articles:
+  - title: Get started
+    navbar: ~
+    contents:
+      - fastbiodiv
+  - title: Crete Virtual Flora workflows
+    desc: Precomputed end-to-end tutorials on the synthetic Crete Virtual Flora (EPSG:2100) draped over 250 m Copernicus DEM GLO-90 relief.
+    contents:
+      - articles/01-alpha-diversity-and-canape
+      - articles/02-beta-zeta-and-bioregions
+      - articles/03-hotspots-fragmentation-and-pas
+
+reference:
+  - title: Cube I/O, Community Assembly & Raster Conversion
+    desc: Ingest, validate, unpack, apply SESAM probability ranking assembly, and export bit-packed range cubes and SpatRaster objects.
+    contents:
+      - biodiv_as_cube
+      - biodiv_sesam_prr
+      - biodiv_unpack
+      - biodiv_to_raster
+      - biodiv_as_bitmat
+      - biodiv_bitmat_to_matrix
+  - title: Alpha, Phylogenetic & Functional Diversity
+    desc: Binary and continuous suitability-weighted richness, endemism, PD/PE, CANAPE, SES, functional diversity, evolutionary rates, and phenotypic disparity.
+    contents:
+      - biodiv_alpha
+      - biodiv_alpha_prob
+      - biodiv_endemism_weighted_change
+      - biodiv_canape
+      - biodiv_canape_prob
+      - biodiv_canape_convergence
+      - biodiv_ses_phylo
+      - biodiv_functional
+      - biodiv_ses_functional
+      - biodiv_null_plots
+      - biodiv_evol_rates
+      - biodiv_disparity
+      - biodiv_beta_disparity
+  - title: Beta Diversity, Zeta Diversity & Bioregionalization
+    desc: Temporal turnover, moving-window spatial beta, pairwise dissimilarity, zeta decay, and bioregionalisation with chaining diagnostics.
+    contents:
+      - biodiv_beta_temporal
+      - biodiv_beta_spatial
+      - biodiv_pairwise_beta
+      - biodiv_bioregions
+      - biodiv_zeta
+  - title: Spatial Hotspots, Fragmentation & Protected Areas
+    desc: Percentile priority hotspots, Getis-Ord Gi* transitions and consensus, landscape fragmentation, and exact protected-area coverage.
+    contents:
+      - biodiv_hotspots
+      - biodiv_gstar
+      - biodiv_gstar_transitions
+      - biodiv_gstar_consensus
+      - biodiv_fragmentation
+      - biodiv_pa_coverage
+
+home:
+  links:
+    - text: R-universe
+      href: https://kkougiou.r-universe.dev
+    - text: GitHub releases and Zenodo archive links
+      href: https://github.com/kkougiou/fastbiodiv/releases
+    - text: Full benchmark tables
+      href: BENCHMARKS.html

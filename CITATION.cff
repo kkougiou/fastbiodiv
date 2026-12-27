@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it as below."
+title: "fastbiodiv: Fast Spatial Macroecology, Phylogenetics, and Bioregionalization"
+version: 2.3.1
+license: GPL-3.0-only
+repository-code: "https://github.com/kkougiou/fastbiodiv"
+url: "https://kkougiou.github.io/fastbiodiv"
+authors:
+  - family-names: Kougioumoutzis
+    given-names: Konstantinos
+    email: kkougiou@aua.gr
+    orcid: https://orcid.org/0000-0002-6938-3025
+keywords:
+  - Macroecology
+  - Phylogenetic Diversity
+  - CANAPE
+  - Spatial Conservation Prioritization
+  - Biogeography
+  - C++17
+  - R package
+
+date-released: 2026-12-27

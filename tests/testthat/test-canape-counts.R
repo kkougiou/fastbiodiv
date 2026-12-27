@@ -1,0 +1,21 @@
+test_that("CANAPE applies Curveball controls after filtering empty sites and taxa", {
+  set.seed(1702)
+  m <- matrix(rbinom(4000, 1, .75), 100)
+  m[1, ] <- 0L
+  m[, 40] <- 0L
+  colnames(m) <- paste0("sp", 1:40)
+  tree <- ape::rtree(40, tip.label = colnames(m))
+  fit <- biodiv_canape(m, tree, n_rand = 17L)
+  n <- sum(m)
+  expect_equal(fit$metadata$n_ones, n)
+  expect_equal(fit$metadata$burnin_trades, 5*n)
+  expect_equal(fit$metadata$thin_trades, ceiling(n/2))
+  expect_equal(fit$metadata$n_chains, 8)
+  ref <- biodiv_canape(m, tree, n_rand = 17L, burnin_trades = 5*n, thin_trades = ceiling(n/2))
+  expect_identical(fit$cells, ref$cells)
+  explicit <- biodiv_canape(m, tree, n_rand = 17L, burnin_trades = 0L, thin_trades = 2L)
+  expect_equal(explicit$metadata$burnin_trades, 0L)
+  expect_equal(explicit$metadata$thin_trades, 2L)
+  expect_error(.fb_curveball_controls(5e8, NULL, NULL), "representable")
+  expect_error(biodiv_canape(m, tree, n_rand = 17L, thin_trades = 2^31), "representable")
+})

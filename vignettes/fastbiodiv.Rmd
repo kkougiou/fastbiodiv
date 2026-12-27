@@ -1,0 +1,407 @@
+---
+title: "Get started with fastbiodiv"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Get started with fastbiodiv}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  dpi = 320
+)
+local({
+  default_source <- knitr::knit_hooks$get("source")
+  knitr::knit_hooks$set(source = function(x, options) {
+    out <- default_source(x, options)
+    if (isTRUE(options$fold)) {
+      lbl <- if (is.character(options$fold_label) && nzchar(options$fold_label)) {
+        options$fold_label
+      } else {
+        "Show plotting code"
+      }
+      paste0(
+        "\n<details class=\"code-fold\"><summary>", lbl, "</summary>\n\n",
+        out,
+        "\n\n</details>\n"
+      )
+    } else {
+      out
+    }
+  })
+})
+```
+
+## Why pack species ranges into a range cube?
+
+In island and mountain biogeography, open sea (`NA`) often fills more than half of a rectangular map extent. Keeping hundreds of binary presence-absence rasters as dense floating-point matrices duplicates memory and forces every downstream calculation to skip empty marine cells repeatedly.
+
+`fastbiodiv` packs strictly the valid terrestrial cells into compact 64-bit bitsets (`biodiv_as_cube()`). Once packed, taxonomic richness, weighted and phylogenetic endemism, neighbourhood spatial beta diversity, and Curveball CANAPE randomisations execute in compiled C++17 directly on those bitsets with thread-invariant reproducibility.
+
+**Crete elevation data**
+
+produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM™-90.
+
+GPL-3 covers the package code. The Copernicus licence governs the elevation data and their derivatives. If you grant others the right to distribute the original or modified data or communicate them to the public, you must bind them to Article 6(a)–(d), including the applicable source and liability notices and the prohibition on implying official endorsement.
+
+This self-contained quickstart walks through the core workflow on a synthetic three-island archipelago using only CRAN packages (`fastbiodiv`, `terra`, `ape`, and `ggplot2`). For full workflows on the 12-species Crete Virtual Flora draped over 250 m relief derived from Copernicus WorldDEM™-90, explore the three website guides:
+
+1. [Alpha diversity, SESAM PRR, CANAPE, SES, and evolutionary rates](https://kkougiou.github.io/fastbiodiv/articles/01-alpha-diversity-and-canape.html)
+2. [Beta diversity, zeta decay, and bioregionalisation](https://kkougiou.github.io/fastbiodiv/articles/02-beta-zeta-and-bioregions.html)
+3. [Hotspots, Getis-Ord Gi* transitions, fragmentation, and protected areas](https://kkougiou.github.io/fastbiodiv/articles/03-hotspots-fragmentation-and-pas.html)
+
+## 1. Build a synthetic archipelago and pack valid land cells
+
+We build a 12 x 16 projected grid at 1 km resolution (`EPSG:3035`) containing three synthetic islands separated by sea, simulate eight species (two widespread taxa plus two narrow endemics per island) with a rooted phylogeny, and pack strictly the terrestrial cells into a range cube. Passing `valid_cells = land` prevents open sea cells from entering richness denominators or Curveball swaps, and `binary_policy = "strict_binary"` halts immediately if a continuous value slips into a binary range map.
+
+```{r step-1-grid}
+library(fastbiodiv)
+library(terra)
+library(ape)
+
+grid <- rast(
+  nrow = 12, ncol = 16, nlyrs = 8,
+  xmin = 0, xmax = 16000, ymin = 0, ymax = 12000,
+  crs = "EPSG:3035"
+)
+xy <- xyFromCell(grid, seq_len(ncell(grid)))
+west <- xy[, 1] < 5000 & xy[, 2] < 8000
+mid  <- xy[, 1] > 5500 & xy[, 1] < 10500 &
+        xy[, 2] > 3000 & xy[, 2] < 11000
+east <- xy[, 1] > 11500 & xy[, 2] < 9000
+land <- which(west | mid | east)
+species <- paste0("sp", 1:8)
+```
+
+Next, we assign habitat suitability probabilities across the three islands, draw binary presences, generate a rooted phylogeny, and pack the valid land cells with `biodiv_as_cube()`.
+
+```{r step-1-pack}
+set.seed(71)
+prob_mat <- matrix(0.10, nrow = length(land), ncol = length(species))
+colnames(prob_mat) <- species
+lx <- xy[land, 1]
+ly <- xy[land, 2]
+
+prob_mat[, 1] <- 0.85
+prob_mat[, 2] <- 0.65
+prob_mat[lx < 5000, 3:4] <- 0.80
+prob_mat[lx > 5500 & lx < 10500 & ly > 6000, 5:6] <- 0.85
+prob_mat[lx > 11500, 7:8] <- 0.80
+
+ranges <- matrix(NA_integer_, ncell(grid), length(species))
+ranges[land, ] <- matrix(
+  rbinom(length(prob_mat), size = 1L, prob = as.numeric(prob_mat)),
+  nrow = length(land), ncol = length(species)
+)
+values(grid) <- ranges
+names(grid) <- species
+
+tree <- compute.brlen(
+  rtree(length(species), tip.label = species),
+  method = "Grafen"
+)
+cube <- biodiv_as_cube(
+  grid, valid_cells = land, binary_policy = "strict_binary"
+)
+```
+
+```{r step-1-obj, echo = FALSE}
+knitr::kable(
+  data.frame(
+    `Slot / Call` = c(
+      "`cube$bits_raw`", "`cube$n_valid_cells`", "`cube$n_species`",
+      "`cube$species`", "`cube$grid_meta`", "`cube$cell_area_km2`"
+    ),
+    `Type & size` = c(
+      sprintf("raw (%d bytes)", length(cube$bits_raw)),
+      sprintf("integer (%d)", cube$n_valid_cells),
+      sprintf("numeric (%d)", cube$n_species),
+      sprintf("character (%d)", length(cube$species)),
+      sprintf("list (%d fields)", length(cube$grid_meta)),
+      sprintf("numeric (%d)", length(cube$cell_area_km2))
+    ),
+    Description = c(
+      "64-bit packed presence-absence array storing strictly valid land cells.",
+      "Number of terrestrial cells retained in the range cube.",
+      "Number of species columns packed per cell.",
+      "Ordered species names aligned to phylogeny tips and raster layers.",
+      "Grid dimensions, extent, CRS, and valid-cell lookup for raster export.",
+      "Per-cell area in km\u00b2 used when weighting range sizes and endemism."
+    ),
+    check.names = FALSE
+  ),
+  caption = "Contents of the packed range-cube object returned by biodiv_as_cube()."
+)
+```
+
+Packing `r cube$n_valid_cells` terrestrial cells across eight species occupies only `r length(cube$bits_raw)` bytes inside `cube$bits_raw`, while keeping exact grid coordinates inside `cube$grid_meta` so every downstream metric maps straight back onto a `SpatRaster`.
+
+## 2. Compute alpha diversity, phylogenetic endemism, and spatial beta
+
+For every valid land cell $i$ with cell area $a_i$, `biodiv_alpha()` computes taxonomic richness (`SR`), weighted endemism (`WE`; Crisp et al., 2001), corrected weighted endemism (`CWE`), Faith's phylogenetic diversity (`PD`; Faith, 1992), and phylogenetic endemism (`PE`; Rosauer et al., 2009):
+
+$$
+\begin{aligned}
+\mathrm{WE}_i &= \sum_{s \in S_i} \frac{1}{R_s}, &
+\mathrm{CWE}_i &= \frac{\mathrm{WE}_i}{\mathrm{SR}_i}, \\
+\mathrm{PD}_i &= \frac{\sum_{b \in B_i} L_b}{\sum_{b \in B_{\mathrm{all}}} L_b}, &
+\mathrm{PE}_i &= \sum_{b \in B_i} \frac{L_b}{R_b}
+\end{aligned}
+$$
+
+where $R_s$ is the total geographic range of species $s$, $B_i$ is the set of phylogenetic branches spanning the species present in cell $i$, $L_b$ is branch length, and $R_b$ is the union geographic range of all descendants of branch $b$. With the default `proportional_pd = TRUE`, $B_{\mathrm{all}}$ includes all branches of the pruned tree. PD is the fraction of that tree’s total length represented in the cell. Next, `biodiv_beta_spatial()` evaluates each cell against its immediate 3 x 3 neighbourhood (`radius_cells = 1L`), partitioning Jaccard dissimilarity (`TBD_total`, `PBD_total`) into true replacement (`_repl`) and richness difference (`_rich`; Carvalho et al., 2012; Cardoso et al., 2014; Mota et al., 2023).
+
+```{r step-2}
+alpha <- biodiv_alpha(
+  cube, tree = tree, as_raster = TRUE, n_threads = 1L
+)
+beta <- biodiv_beta_spatial(
+  cube, tree = tree, radius_cells = 1L,
+  family = "jaccard", as_raster = TRUE, n_threads = 1L
+)
+```
+
+```{r step-2-obj, echo = FALSE}
+knitr::kable(
+  data.frame(
+    `Slot / Call` = c(
+      "`alpha$metrics`", "`alpha$raster`",
+      "`beta$metrics`", "`beta$raster`"
+    ),
+    `Type & size` = c(
+      sprintf("data.frame (%d x %d)", nrow(alpha$metrics), ncol(alpha$metrics)),
+      sprintf("SpatRaster (%d layers)", terra::nlyr(alpha$raster)),
+      sprintf("data.frame (%d x %d)", nrow(beta$metrics), ncol(beta$metrics)),
+      sprintf("SpatRaster (%d layers)", terra::nlyr(beta$raster))
+    ),
+    Description = c(
+      "Cell-level SR, WE, CWE, PD, and PE aligned to valid land cells.",
+      "Multi-layer SpatRaster ready for plotting or GeoTIFF export.",
+      "Local 3 x 3 neighbourhood taxonomic and phylogenetic beta metrics.",
+      "SpatRaster surfaces of total turnover, replacement, and richness diff."
+    ),
+    check.names = FALSE
+  ),
+  caption = "Contents returned by biodiv_alpha() and biodiv_beta_spatial()."
+)
+```
+
+Inspecting the first six terrestrial cells directly from `alpha$metrics` and `beta$metrics` shows the exact numerical outputs produced on the synthetic archipelago:
+
+```{r step-2-tbl, echo = FALSE}
+knitr::kable(
+  head(alpha$metrics, 6L),
+  digits = 3,
+  caption = "First six land cells: taxonomic and phylogenetic alpha diversity and endemism."
+)
+beta_cols <- c("TBD_total", "TBD_repl", "TBD_rich", "PBD_total", "n_neighbors")
+knitr::kable(
+  head(beta$metrics[, beta_cols], 6L),
+  digits = 3,
+  caption = "First six land cells: 3 x 3 neighbourhood spatial beta diversity (Jaccard)."
+)
+```
+
+Mapping species richness (`SR`) confirms that marine cells remain outside the land mask and never receive artificial zeros:
+
+```{r richness-map, eval = requireNamespace("ggplot2", quietly = TRUE), fold = TRUE, fold_label = "Show richness map code", fig.width = 6.6, fig.height = 5.4, fig.cap = "Species richness (SR) across three synthetic islands surrounded by open sea, keeping marine NA cells outside the biodiversity denominator.", fig.alt = "Grid map of three synthetic islands surrounded by light-blue sea showing cell-level species richness from 0 to 6 in a spectral colour ramp with a full-width bottom colour bar."}
+library(ggplot2)
+
+sea <- data.frame(xy[-land, ])
+shore <- data.frame(xy[land, ])
+richness <- data.frame(xy[land, ], SR = alpha$metrics$SR)
+spectral <- c(
+  "#434A8C", "#327DA8", "#5BB0A4", "#9ED1A8", "#D7E8B4",
+  "#F6F2D9", "#F4CC78", "#F09B54", "#E36443", "#C23348", "#8C1438"
+)
+sr_max <- max(richness$SR, na.rm = TRUE)
+
+ggplot(richness, aes(x / 1000, y / 1000)) +
+  geom_tile(data = sea, fill = "#D3E2EC") +
+  geom_tile(
+    data = shore, width = 1.22, height = 1.22, fill = "#A2B9C8"
+  ) +
+  geom_tile(aes(fill = SR), colour = "#FFFFFF", linewidth = 0.45) +
+  scale_fill_gradientn(
+    colours = spectral,
+    limits = c(0, sr_max),
+    breaks = seq(0, sr_max, by = 1),
+    guide = guide_colorbar(
+      title.position = "top",
+      title.hjust = 0.5,
+      barheight = grid::unit(4.0, "mm"),
+      frame.colour = "#2B3A42",
+      frame.linewidth = 0.4,
+      ticks.colour = "#2B3A42",
+      theme = theme(
+        legend.key.width = grid::unit(1, "null"),
+        legend.margin = ggplot2::margin(0, 0, 0, 0)
+      )
+    )
+  ) +
+  coord_equal(expand = FALSE) +
+  labs(
+    x = "Easting (km)",
+    y = "Northing (km)",
+    fill = "Species richness (SR)"
+  ) +
+  theme_minimal(base_size = 12.2) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#D3E2EC", colour = NA),
+    panel.grid = element_blank(),
+    panel.border = element_rect(
+      fill = NA, colour = "#3A4A5A", linewidth = 0.4
+    ),
+    legend.position = "bottom",
+    legend.title = element_text(hjust = 0.5, face = "bold"),
+    plot.margin = ggplot2::margin(8, 16, 8, 8)
+  )
+```
+
+## 3. Binary versus threshold-free probabilistic CANAPE
+
+**CANAPE** (Categorical Analysis of Neo- and Paleo-Endemism; Mishler et al., 2014) compares observed phylogenetic endemism (`PE_obs`) against fixed-marginal Curveball randomisations (Strona et al., 2014) that hold every cell's richness and every species' range size constant:
+
+- **Neo-endemism:** concentrations of recently diverged, range-restricted lineages (short branches).
+- **Paleo-endemism:** refugia holding ancient, evolutionarily isolated lineages (long branches).
+- **Mixed and super-endemism:** centres combining both young and ancient restricted lineages.
+
+`biodiv_canape()` runs on binary presence-absence matrices, while `biodiv_canape_prob()` operates directly on continuous occurrence probabilities (Kling, 2025) so conclusions do not depend on a single binary threshold. Here `n_rand = 49L` keeps the CRAN vignette quick; publication workflows should verify burn-in mixing with `biodiv_canape_convergence()` and run `n_rand = 999L`.
+
+```{r step-3}
+binary <- ranges[land, , drop = FALSE]
+colnames(binary) <- species
+
+canape_bin <- biodiv_canape(
+  binary, tree = tree, n_rand = 49L,
+  burnin_trades = 120L, thin_trades = 20L,
+  n_chains = 2L, seed = 72L, n_threads = 1L
+)
+canape_prob <- biodiv_canape_prob(
+  prob_mat, tree = tree, n_strata = 4L, n_rand = 49L,
+  burnin_trades = 120L, thin_trades = 20L,
+  n_chains = 2L, seed = 73L, n_threads = 1L
+)
+```
+
+```{r step-3-obj, echo = FALSE}
+knitr::kable(
+  data.frame(
+    `Slot / Call` = c(
+      "`canape_bin$cells`", "`canape_bin$summary`", "`canape_bin$metadata`"
+    ),
+    `Type & size` = c(
+      sprintf("data.frame (%d x %d)", nrow(canape_bin$cells), ncol(canape_bin$cells)),
+      sprintf("data.frame (%d x %d)", nrow(canape_bin$summary), ncol(canape_bin$summary)),
+      sprintf("list (%d fields)", length(canape_bin$metadata))
+    ),
+    Description = c(
+      "Per-cell CANAPE class, PE_obs, PE_alt, RPE, and one-tailed p-values.",
+      "Cell counts and occupied-land shares falling in each CANAPE class.",
+      "Recorded null settings: randomisations, burn-in trades, chains, and seed."
+    ),
+    check.names = FALSE
+  ),
+  caption = "Contents returned by biodiv_canape() and biodiv_canape_prob()."
+)
+```
+
+```{r step-3-tbl, echo = FALSE}
+summary_cmp <- merge(
+  canape_bin$summary[, c("class", "n_cells")],
+  canape_prob$summary[, c("class", "n_cells")],
+  by = "class", suffixes = c("_binary", "_probabilistic"), sort = FALSE
+)
+names(summary_cmp) <- c("CANAPE class", "Binary cells", "Probabilistic cells")
+knitr::kable(
+  summary_cmp,
+  caption = "CANAPE endemism class counts across binary and threshold-free probabilistic runs."
+)
+```
+
+Plotting the binary CANAPE classes with a modified Okabe-Ito / `canaper` category palette (`Neo-endemism = #D55E00`, `Mixed endemism = #009E73`, `Super-endemism = #F0E442`, with local substitutions `Paleo-endemism = #507FFF` and `Not significant = #D9D9D9`; Okabe & Ito, 2008; Nitta et al., 2023) separates significant endemism pockets cleanly from neutral background land:
+
+```{r canape-map, eval = requireNamespace("ggplot2", quietly = TRUE), fold = TRUE, fold_label = "Show CANAPE map code", fig.width = 6.6, fig.height = 5.2, fig.cap = "Binary CANAPE evolutionary endemism classes across the three synthetic islands using a modified Okabe-Ito and canaper category palette (substituting #507FFF for paleo-endemism and #D9D9D9 for non-significant cells).", fig.alt = "Categorical grid map of the three synthetic islands displaying binary CANAPE classes (Not significant, Neo-endemism, Paleo-endemism, Mixed endemism, and Super-endemism) with a two-row bottom legend."}
+canape_colours <- c(
+  "Not significant" = "#D9D9D9",
+  "Neo-endemism" = "#D55E00",
+  "Paleo-endemism" = "#507FFF",
+  "Mixed endemism" = "#009E73",
+  "Super-endemism" = "#F0E442"
+)
+cls_vals <- as.character(canape_bin$cells$class)
+cls_vals[cls_vals == "Unoccupied"] <- "Not significant"
+classes <- data.frame(
+  x = xy[land, 1] / 1000,
+  y = xy[land, 2] / 1000,
+  class = factor(cls_vals, levels = names(canape_colours))
+)
+
+ggplot(classes, aes(x, y)) +
+  geom_tile(data = sea, aes(x / 1000, y / 1000), fill = "#D3E2EC") +
+  geom_tile(
+    data = shore, aes(x / 1000, y / 1000),
+    width = 1.22, height = 1.22, fill = "#A2B9C8"
+  ) +
+  geom_tile(
+    aes(fill = class), colour = "#FFFFFF",
+    linewidth = 0.45, show.legend = TRUE
+  ) +
+  scale_fill_manual(values = canape_colours, drop = FALSE) +
+  coord_equal(expand = FALSE) +
+  labs(
+    x = "Easting (km)",
+    y = "Northing (km)",
+    fill = "CANAPE endemism class"
+  ) +
+  theme_minimal(base_size = 12.2) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#D3E2EC", colour = NA),
+    panel.grid = element_blank(),
+    panel.border = element_rect(
+      fill = NA, colour = "#3A4A5A", linewidth = 0.4
+    ),
+    legend.position = "bottom",
+    legend.title = element_text(hjust = 0.5, face = "bold"),
+    plot.margin = ggplot2::margin(8, 12, 8, 8)
+  ) +
+  guides(
+    fill = guide_legend(
+      nrow = 2,
+      title.position = "top",
+      title.hjust = 0.5,
+      override.aes = list(colour = NA)
+    )
+  )
+```
+
+## Practical rules of thumb
+
+- **Restrict range cubes to valid land cells upfront:** pass `valid_cells = land` and `binary_policy = "strict_binary"` to `biodiv_as_cube()` so sea cells never dilute beta diversity or null-model swaps.
+- **Match spatial-beta radius to ecological grain:** `biodiv_beta_spatial(cube, tree = tree, radius_cells = 1L)` evaluates immediate 3 x 3 neighbourhoods; increase `radius_cells` only when comparing broader landscape windows.
+- **Check Curveball mixing before publishing CANAPE *p*-values:** run `biodiv_canape_convergence()` first and scale `burnin_trades` with matrix fill before running `n_rand = 999L`.
+- **Keep continuous suitability when available:** pairing `biodiv_alpha_prob()` and `biodiv_canape_prob()` with binary runs tests whether endemism centres depend on an arbitrary presence threshold.
+
+## References
+
+- Cardoso, P., Rigal, F., Carvalho, J. C., Fortelius, M., Borges, P. A. V., Podani, J., & Schmera, D. (2014). Partitioning taxon, phylogenetic and functional beta diversity into replacement and richness difference components. *Journal of Biogeography*, 41(4), 749-761. https://doi.org/10.1111/jbi.12239
+- Carvalho, J. C., Cardoso, P., & Gomes, P. (2012). Determining the relative roles of species replacement and species richness differences in generating beta-diversity patterns. *Global Ecology and Biogeography*, 21(7), 760-771. https://doi.org/10.1111/j.1466-8238.2011.00694.x
+- Crisp, M. D., Laffan, S., Linder, H. P., & Monro, A. (2001). Endemism in the Australian flora. *Journal of Biogeography*, 28(2), 183-198. https://doi.org/10.1046/j.1365-2699.2001.00524.x
+- Faith, D. P. (1992). Conservation evaluation and phylogenetic diversity. *Biological Conservation*, 61(1), 1-10. https://doi.org/10.1016/0006-3207(92)91201-3
+- Kling, M. M. (2025). phylospatial: An R package for spatial phylogenetic analysis with quantitative community data. *Methods in Ecology and Evolution*, 16(6), 1075-1083. https://doi.org/10.1111/2041-210X.70056
+- Mishler, B. D., Knerr, N., González-Orozco, C. E., Thornhill, A. H., Laffan, S. W., & Miller, J. T. (2014). Phylogenetic measures of biodiversity and neo- and paleo-endemism in Australian *Acacia*. *Nature Communications*, 5(1), 4473. https://doi.org/10.1038/ncomms5473
+- Mota, F. M. M., Alves-Ferreira, G., Talora, D. C., & Heming, N. M. (2023). divraster: an R package to calculate taxonomic, functional and phylogenetic diversity from rasters. *Ecography*, 2023(12), e06905. https://doi.org/10.1111/ecog.06905
+- Nitta, J. H., Laffan, S. W., Mishler, B. D., & Iwasaki, W. (2023). canaper: Categorical analysis of neo- and paleo-endemism in R. *Ecography*, 2023(9), e06638. https://doi.org/10.1111/ecog.06638
+- Okabe, M., & Ito, K. (2008). Color universal design (CUD): how to make figures and presentations that are friendly to colorblind people. J*FLY Data Depository for Drosophila Researchers.
+- Rosauer, D., Laffan, S. W., Crisp, M. D., Donnellan, S. C., & Cook, L. G. (2009). Phylogenetic endemism: a new approach for identifying geographical concentrations of evolutionary history. *Molecular Ecology*, 18(19), 4061-4072. https://doi.org/10.1111/j.1365-294X.2009.04311.x
+- Strona, G., Nappo, D., Boccacci, F., Fattorini, S., & San-Miguel-Ayanz, J. (2014). A fast and unbiased procedure to randomize ecological binary matrices with fixed row and column totals. *Nature Communications*, 5(1), 4114. https://doi.org/10.1038/ncomms5114

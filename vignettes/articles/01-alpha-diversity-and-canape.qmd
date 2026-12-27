@@ -1,0 +1,766 @@
+---
+title: "1. Alpha diversity, SESAM PRR, CANAPE, SES, and evolutionary rates"
+format: html
+---
+
+<!-- Precomputed from _src/01-alpha-diversity-and-canape.qmd.orig via render_articles.R; do not edit by hand. -->
+
+<div class="esm-callout esm-callout-note" data-callout-kind="note">
+<div class="esm-callout-title">Virtual Crete Flora teaching dataset</div>
+
+All species ranges (`Creta_orophila`, `Creta_samariae`, `Creta_psiloritica`, and the other nine `Creta_*` taxa), community probabilities, phylogenies, functional traits, and climate projections used in this guide are **virtual (simulated)** teaching datasets built on 250 m Crete topography (`EPSG:2100`, Greek Grid). They are not real Cretan endemic plants.
+
+**Crete elevation data**
+
+produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM™-90.
+
+GPL-3 covers the package code. The Copernicus licence governs the elevation data and their derivatives. If you grant others the right to distribute the original or modified data or communicate them to the public, you must bind them to Article 6(a)–(d), including the applicable source and liability notices and the prohibition on implying official endorsement.
+
+</div>
+
+Combining species distribution models into spatial macroecology surfaces involves four connected analytical stages:
+
+1. **Range-cube I/O and community assembly:** packing strictly terrestrial cells into 64-bit bitsets (`biodiv_as_cube()`, `biodiv_as_bitmat()`, `biodiv_bitmat_to_matrix()`, `biodiv_unpack()`, `biodiv_to_raster()`) and applying the SESAM Probability Ranking Rule (`biodiv_sesam_prr()`).
+2. **Binary, probabilistic, and temporal alpha diversity:** quantifying `SR`, `WE`, `CWE`, `PD`, `PE`, and baseline-weighted temporal shifts (`biodiv_alpha()`, `biodiv_alpha_prob()`, `biodiv_endemism_weighted_change()`).
+3. **Evolutionary endemism centres (CANAPE):** examining a Curveball mixing diagnostic (`biodiv_canape_convergence()`) before running single-tree, ten branch-length perturbations (`multiPhylo`), and threshold-free probabilistic CANAPE (`biodiv_canape()`, `biodiv_canape_prob()`).
+4. **Community structure, traits, and macroevolutionary rates:** testing phylogenetic and functional standardised effect sizes (`biodiv_ses_phylo()`, `biodiv_functional()`, `biodiv_ses_functional()`, `plot()`), tip diversification rates (`biodiv_evol_rates()`), and phenotypic disparity (`biodiv_disparity()`, `biodiv_beta_disparity()`).
+
+## 1. Load the Crete Virtual Flora and build the SwissTopo relief base
+
+One call to `esmverse::crete_load_env(include_relief = TRUE)` provides the aligned 1 km Crete template and the 250 m Copernicus WorldDEM™-90 raster (`env$relief`). First we attach the packages and load the virtual community probabilities, the simulated tree and its node-age perturbations, traits, and coastline boundary.
+
+
+```r
+library(fastbiodiv)
+library(fastrelief)
+library(esmverse)
+library(terra)
+library(sf)
+library(ape)
+library(ggplot2)
+library(patchwork)
+
+font_fam <- if (.Platform$OS.type == "windows" &&
+                file.exists("C:/Windows/Fonts/pala.ttf")) {
+  "Palatino Linotype"
+} else {
+  "serif"
+}
+
+env <- crete_load_env(include_relief = TRUE)
+data("crete_community_probs", "crete_tree", "crete_trees",
+     "crete_traits", "crete_boundary", package = "esmverse")
+```
+
+Next, we rebuild the Present and future `SSP585` suitability rasters (`cur_prob`, `fut_prob`), prepare the functional trait table (`trait_df`), and precompute the reusable 250 m SwissTopo/Imhof Crete relief base (`rel_crete`) once for every map in this article.
+
+
+```r
+build_comm_raster <- function(mat, template, cells) {
+  layers <- lapply(seq_len(ncol(mat)), function(j) {
+    r <- terra::rast(template)
+    vals <- rep(NA_real_, terra::ncell(r))
+    vals[cells] <- mat[, j]
+    terra::values(r) <- vals
+    names(r) <- colnames(mat)[j]
+    r
+  })
+  do.call(c, layers)
+}
+
+land_cells <- crete_community_probs$cells
+cur_prob <- build_comm_raster(
+  crete_community_probs$present, env$current[[1L]], land_cells
+)
+fut_prob <- build_comm_raster(
+  crete_community_probs$future_ssp585, env$current[[1L]], land_cells
+)
+
+trait_df <- as.data.frame(
+  crete_traits[, c("sla", "seed_mass", "height_cm")]
+)
+rownames(trait_df) <- crete_traits$species
+
+rel_crete <- biodiv_relief(
+  env$relief,
+  relief_style = "hypso_swiss",
+  sea_style = "coastal",
+  z_factor = 3.2,
+  shade_k = c(0.24, 0.92),
+  local_relief_radius_m = 3000,
+  n_threads = 1L
+)
+
+crete_places <- data.frame(
+  x = c(501000, 579000, 643000, 570000, 560000),
+  y = c(3910000, 3897000, 3889000, 3944000, 3856000),
+  label = c("Lefka Ori", "Mt. Psiloritis", "Mt. Dikti",
+            "Cretan Sea", "Libyan Sea"),
+  fontface = c("bold", "bold", "bold", "italic", "italic"),
+  colour = c("#111827", "#111827", "#111827", "#24476B", "#24476B"),
+  size = c(3.1, 3.1, 3.1, 2.8, 2.8),
+  stringsAsFactors = FALSE
+)
+```
+
+## 2. Pack binary ranges into cubes, bit-packed matrices, and rasters
+
+The rectangular bounding grid around Crete holds 30,414 cells, of which only 8,983 are terrestrial land. `biodiv_as_cube()` packs strictly those 8,983 land cells into 64-bit integer words while storing exact grid geometry in `$grid_meta`. From the same cube you can export a zero-copy `esmverse_bitmat_v1` matrix for `fastnulls` (`biodiv_as_bitmat()`), verify lossless recovery (`biodiv_bitmat_to_matrix()`), unpack a species subset (`biodiv_unpack()`), and map any metric vector back to a `SpatRaster` (`biodiv_to_raster()`).
+
+
+```r
+cube_cur <- biodiv_as_cube(
+  cur_prob >= 0.25,
+  valid_cells = land_cells,
+  binary_policy = "strict_binary"
+)
+cube_fut <- biodiv_as_cube(
+  fut_prob >= 0.25,
+  valid_cells = land_cells,
+  binary_policy = "strict_binary"
+)
+
+bitmat <- biodiv_as_bitmat(cube_cur)
+mat_rt <- biodiv_bitmat_to_matrix(bitmat)
+alpine_sub <- biodiv_unpack(
+  cube_cur,
+  species = c(
+    "Creta_orophila", "Creta_lefkensis",
+    "Creta_psiloritica", "Creta_diktiana"
+  )
+)
+alpine_sr_r <- biodiv_to_raster(
+  rowSums(alpine_sub), cube_cur, layer_names = "Alpine_SR"
+)
+sum(mat_rt != (crete_community_probs$present >= 0.25))
+```
+
+```
+#> [1] 0
+
+```
+
+|Slot / Call          |Type & size                     |Description                                                                      |
+|:--------------------|:-------------------------------|:--------------------------------------------------------------------------------|
+|`cube_cur$bits_raw`  |raw (71,864 bytes)              |64-bit packed presence bits for 8,983 land cells across 12 virtual taxa.         |
+|`cube_cur$grid_meta` |list (9 fields)                 |Grid extent, EPSG:2100 CRS, valid-cell lookup, and exact cell areas.             |
+|`bitmat`             |esmverse_bitmat_v1 (8983 x 12)  |Cross-package bit-packed matrix passed directly to fastnulls.                    |
+|`mat_rt`             |integer matrix (8983 x 12)      |Lossless 0/1 matrix recovered from bitmat (0 mismatches across 107,796 entries). |
+|`alpine_sub`         |integer matrix (8983 x 4)       |Unpacked presence columns for the four alpine neo-endemic taxa only.             |
+|`alpine_sr_r`        |SpatRaster (111 x 274, 1 layer) |Crete SpatRaster reconstructed from a plain numeric vector.                      | 
+
+## 3. SESAM PRR assembly, binary vs probabilistic alpha, and climate change
+
+At the 0.25 cutoff each score at or above the threshold becomes one and each lower score becomes zero. The binary sum can therefore exceed or fall below the sum of suitability scores. Here `sr_expected` comes from `rowSums(crete_community_probs$present)` on the same matrix. The SESAM Probability Ranking Rule (Guisan & Rahbek, 2011, D'Amen et al., 2015) uses that sum to set local richness and retains the highest-ranked taxa. The clade-union calculation in `biodiv_alpha_prob()` assumes independent occurrences within each cell (Kling, 2025).
+
+$$
+\begin{aligned}
+P_i(c) &= 1 - \prod_{s \in c} (1 - p_{is}), &
+\mathrm{PD}^{\mathrm{prob}}_i &= \sum_{b} L_b P_i(c_b), &
+\mathrm{PE}^{\mathrm{prob}}_i &= \sum_{b} \frac{L_b P_i(c_b)}{\sum_{j} a_j P_j(c_b)}
+\end{aligned}
+$$
+
+<div class="esm-callout esm-callout-warning" data-callout-kind="warning">
+<div class="esm-callout-title">Avoid range-contraction artefacts in temporal endemism change</div>
+
+When a species loses 80% of its range under warming, recomputing inverse range weights (`1 / range size`) independently inside the future slice makes every remaining occurrence carry a fivefold larger weight, creating apparent local endemism gains even as species disappear. Setting `range_reference = "baseline_pooled"` inside `biodiv_endemism_weighted_change()` holds baseline species and clade range weights fixed so negative `dWE` and `dPE` reflect genuine baseline endemism loss.
+
+</div>
+
+
+```r
+sr_expected <- rowSums(crete_community_probs$present)
+prr_mat <- biodiv_sesam_prr(
+  proba = crete_community_probs$present,
+  sr = sr_expected,
+  tie_breaking = "random",
+  seed = 101L,
+  n_threads = 1L
+)
+sr_prr_r <- biodiv_to_raster(
+  rowSums(prr_mat), cube_cur, layer_names = "SR_PRR"
+)
+
+alpha_bin <- biodiv_alpha(
+  cube_cur, tree = crete_tree, proportional_pd = FALSE,
+  as_raster = TRUE, n_threads = 1L
+)
+alpha_prob <- biodiv_alpha_prob(
+  cur_prob, tree = crete_tree, clade_rule = "prob_union",
+  as_raster = TRUE, n_threads = 1L
+)
+ewc <- biodiv_endemism_weighted_change(
+  cur = cur_prob, fut = fut_prob, tree = crete_tree,
+  probabilistic = TRUE, range_reference = "baseline_pooled",
+  as_raster = TRUE, n_threads = 1L
+)
+```
+
+|Assembly / mode            | Mean SR| Max SR| Mean PD| Mean PE|
+|:--------------------------|-------:|------:|-------:|-------:|
+|Binary stacking (>= 0.25)  |    2.16|   4.00|  91.249|  0.0364|
+|SESAM PRR assembled        |    1.46|   3.00|      NA|      NA|
+|Probabilistic (prob_union) |    1.45|   2.58|  68.178|  0.0364| 
+
+Inspecting the baseline-pooled temporal summary (`ewc$summary`) confirms widespread endemism erosion across low- and mid-elevation Crete under `SSP585`:
+
+|Metric | Mean change| Median change| Gain (%)| Loss (%)| Stable (%)|
+|:------|-----------:|-------------:|--------:|--------:|----------:|
+|dSR    |     -0.9393|       -1.0970|     11.0|     89.0|          0|
+|dWE    |     -0.0010|       -0.0008|      1.2|     98.8|          0|
+|dPD    |    -42.4373|      -49.6981|     10.4|     89.6|          0|
+|dPE    |     -0.0246|       -0.0210|      3.4|     96.6|          0| 
+
+Switch across the three tabs below to inspect binary versus probabilistic richness, SESAM PRR versus square-root phylogenetic endemism, and baseline-pooled `SSP585` changes draped over 250 m SwissTopo/Imhof Crete relief:
+
+<div class="esm-tabs">
+<ul class="nav nav-tabs" role="tablist">
+  <li class="nav-item" role="presentation"><button class="nav-link active" id="esmtab-01-alpha-diversity-and-canape-1-1-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-1-1" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-1-1" aria-selected="true">Binary vs probabilistic SR</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="esmtab-01-alpha-diversity-and-canape-1-2-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-1-2" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-1-2" aria-selected="false">SESAM PRR & <code>sqrt(PE_prob)</code></button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="esmtab-01-alpha-diversity-and-canape-1-3-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-1-3" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-1-3" aria-selected="false">Temporal <code>dSR</code> & <code>dPE</code></button></li>
+</ul>
+<div class="tab-content">
+<div class="tab-pane fade show active" id="esmtab-01-alpha-diversity-and-canape-1-1" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-1-1-tab">
+
+
+
+<details class="code-fold">
+<summary>Show binary vs probabilistic SR map code</summary>
+
+```r
+spec_pal <- rev(biodiv_palette("spectral_diverging", 100L))
+sr_lim <- c(
+  0, max(alpha_bin$metrics$SR, alpha_prob$metrics$SR_prob, na.rm = TRUE)
+)
+
+p_sr_bin <- biodiv_map_continuous(
+  alpha_bin$raster[["SR"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = spec_pal, limits = sr_lim, overlay_alpha = 0.66,
+  legend_title = "(a) Binary stacked species richness (SR >= 0.25)",
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_sr_prob <- biodiv_map_continuous(
+  alpha_prob$raster[["SR_prob"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = spec_pal, limits = sr_lim, overlay_alpha = 0.66,
+  legend_title = "(b) Threshold-free probabilistic richness (SR_prob)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_sr_bin / p_sr_prob
+```
+
+</details>
+
+![Species richness across Crete under (a) binary stacking (>= 0.25) and (b) threshold-free probabilistic summation (SR_prob) draped over 250 m SwissTopo/Imhof relief.](figures/01-alpha-diversity-and-canape/map-sr-bin-prob-1.png){width=100% fig-alt="Two vertically stacked Crete maps comparing sharp thresholded binary species richness above against smoother continuous probabilistic species richness below."}
+
+
+</div>
+<div class="tab-pane fade" id="esmtab-01-alpha-diversity-and-canape-1-2" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-1-2-tab">
+
+
+
+<details class="code-fold">
+<summary>Show SESAM PRR and PE map code</summary>
+
+```r
+# Reversed MetBrewer Hokusai1 (Mills, 2022, CC0) + manual #4A7D82 stop
+pal_hokusai1 <- grDevices::colorRampPalette(
+  c("#224B5E", "#4A7D82", "#94B594", "#EDC775",
+    "#E09351", "#DF7E66", "#B75347", "#6D2F20"),
+  space = "Lab"
+)(100L)
+
+p_prr <- biodiv_map_continuous(
+  sr_prr_r, relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, palette = spec_pal,
+  limits = c(0, max(sr_prr_v, na.rm = TRUE)), overlay_alpha = 0.66,
+  legend_title = "(a) SESAM-assembled species richness (SR_PRR)",
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_pe <- biodiv_map_continuous(
+  sqrt(alpha_prob$raster[["PE_prob"]]), relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = pal_hokusai1,
+  limits = c(0.05, 0.35), breaks = c(0.05, 0.15, 0.25, 0.35),
+  overlay_alpha = 0.66,
+  legend_title = "(b) Probabilistic phylogenetic endemism (sqrt PE_prob)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_prr / p_pe
+```
+
+</details>
+
+![Crete spatial contrast between (a) SESAM-assembled species richness (SR_PRR) and (b) square-root phylogenetic endemism (sqrt PE_prob) highlighting western gorges and alpine massifs.](figures/01-alpha-diversity-and-canape/map-prr-pe-1.png){width=100% fig-alt="Two vertically stacked Crete maps showing SESAM probability-ranked richness in the top panel and square-root phylogenetic endemism concentrated on western gorges and high peaks in the bottom panel."}
+
+
+</div>
+<div class="tab-pane fade" id="esmtab-01-alpha-diversity-and-canape-1-3" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-1-3-tab">
+
+
+
+<details class="code-fold">
+<summary>Show temporal endemism-weighted change map code</summary>
+
+```r
+pal_div <- grDevices::colorRampPalette(
+  c("#9E1B32", "#E07A5F", "#DDD9CE", "#5A9AC6", "#2166AC"),
+  space = "Lab"
+)(100L)
+dsr_lim <- max(abs(ewc$metrics$dSR), na.rm = TRUE)
+dpe_lim <- max(abs(ewc$metrics$dPE), na.rm = TRUE)
+
+p_dsr <- biodiv_map_continuous(
+  terra::clamp(ewc$raster[["dSR"]], -2.2, 2.2),
+  relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, palette = pal_div,
+  limits = c(-2.2, 2.2), breaks = c(-2, -1, 0, 1, 2),
+  overlay_alpha = 0.66,
+  legend_title = "(a) Projected richness change (dSR, SSP585 - Present)",
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_dpe <- biodiv_map_continuous(
+  terra::clamp(ewc$raster[["dPE"]], -0.08, 0.08),
+  relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, palette = pal_div,
+  limits = c(-0.08, 0.08), breaks = c(-0.08, -0.04, 0, 0.04, 0.08),
+  overlay_alpha = 0.66,
+  legend_title = "(b) Projected endemism change (dPE, baseline-pooled)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_dsr / p_dpe
+```
+
+</details>
+
+![Projected SSP585 minus Present changes on Crete with fixed baseline range weights: (a) probabilistic richness shift (dSR) and (b) phylogenetic endemism shift (dPE). Warm tones show losses; cool blue tones mark upslope gains.](figures/01-alpha-diversity-and-canape/map-ewc-1.png){width=100% fig-alt="Two vertically stacked diverging Crete maps displaying SSP585 richness losses and phylogenetic endemism losses across lowlands in crimson-terracotta alongside isolated upslope gains in blue."}
+
+
+</div>
+</div>
+</div>
+
+## 4. Curveball mixing, binary, `multiPhylo`, and probabilistic CANAPE
+
+We examine how similarity to the observed community changes with the number of Curveball trades (Strona et al., 2014) before applying CANAPE (Mishler et al., 2014). The sustained-plateau diagnostic in `biodiv_canape_convergence()` (Nitta et al., 2023) gives a heuristic recommendation. A plateau alone cannot establish stationarity.
+
+
+```r
+conv <- biodiv_canape_convergence(
+  cube_cur,
+  max_trades = 20000L,
+  step_trades = 2500L,
+  n_chains = 4L,
+  seed = 201L,
+  n_threads = 1L
+)
+conv$recommended_burnin
+```
+
+```
+#> [1] 20000
+
+```
+
+
+<details class="code-fold">
+<summary>Show Curveball convergence chart code</summary>
+
+```r
+chain_df <- do.call(
+  rbind,
+  lapply(seq_len(ncol(conv$chain_sim)), function(k) {
+  data.frame(
+    trades = conv$curve$trades,
+    sim = conv$chain_sim[, k],
+    chain = paste0("Chain ", k)
+  )
+}))
+
+ggplot() +
+  geom_line(
+    data = chain_df, aes(trades, sim, group = chain),
+    colour = "#8FAAB8", linewidth = 0.65, alpha = 0.85
+  ) +
+  geom_line(
+    data = conv$curve, aes(trades, mean_sim),
+    colour = "#1D5B53", linewidth = 1.2
+  ) +
+  geom_point(
+    data = conv$curve, aes(trades, mean_sim),
+    colour = "#1D5B53", size = 2.4
+  ) +
+  geom_vline(
+    xintercept = conv$recommended_burnin,
+    linetype = "dashed", colour = "#B2182B", linewidth = 0.75
+  ) +
+  scale_x_continuous(
+    breaks = seq(0, 20000, by = 5000),
+    labels = function(z) format(z, big.mark = ",", trim = TRUE),
+    expand = expansion(mult = c(0.02, 0.05))
+  ) +
+  labs(
+    x = "Cumulative Curveball trades",
+    y = "Similarity to observed community"
+  ) +
+  theme_minimal(base_size = 12.2, base_family = font_fam) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.grid.minor = element_blank(),
+    axis.title = element_text(face = "bold", colour = "#12201E"),
+    plot.margin = ggplot2::margin(8, 16, 8, 8)
+  )
+```
+
+</details>
+
+![Curveball Markov-chain mixing across four independent chains on the 12-species Crete range cube. Light lines trace individual chains, the dark line tracks the chain mean, and the vertical dashed line marks the recommended burn-in.](figures/01-alpha-diversity-and-canape/plot-convergence-1.svg){width=100% fig-alt="Line chart showing similarity to the observed community dropping steeply over the first 5,000 Curveball trades and levelling off across four chains, with a vertical red dashed line at the recommended burn-in."}
+
+The diagnostic recommends 20,000 trades. The demonstrations use shorter burn-ins of 6,000 trades for the binary matrix, 4,000 for the ten perturbed trees and 2,000 for the five-stratum probabilistic sampler (Kling, 2025). The diagnostic does not establish that these budgets suffice.
+
+Both engines use inclusive add-one tails `(k + 1) / (B + 1)`. With 99 draws the minimum is 0.01. With 49 draws it is 1/50 = 0.02, so neither the ten-tree nor the probabilistic example can reach the two `p <= 0.01` tails required for super-endemism. Their zero counts for that class follow from the draw budget. Use at least 999 draws to estimate multi-tree stability.
+
+
+```r
+canape_bin <- biodiv_canape(
+  cube_cur, tree = crete_tree, n_rand = 99L,
+  burnin_trades = 6000L, thin_trades = 50L, n_chains = 4L,
+  as_raster = TRUE, seed = 202L, n_threads = 1L
+)
+canape_mp <- biodiv_canape(
+  cube_cur, tree = crete_trees, n_rand = 49L,
+  burnin_trades = 4000L, thin_trades = 50L, n_chains = 4L,
+  return_per_tree = TRUE, as_raster = TRUE,
+  seed = 203L, n_threads = 1L
+)
+canape_prob <- biodiv_canape_prob(
+  cur_prob, tree = crete_tree, n_strata = 5L, n_rand = 49L,
+  burnin_trades = 2000L, thin_trades = 50L, n_chains = 4L,
+  as_raster = TRUE, seed = 204L, n_threads = 1L
+)
+```
+
+|Slot / Call                |Type & size                |Description                                                                   |
+|:--------------------------|:--------------------------|:-----------------------------------------------------------------------------|
+|`canape_bin$cells`         |data.frame (8983 x 10)     |Per-cell CANAPE class, PE_obs, PE_alt, RPE, and one-tailed p-values.          |
+|`canape_mp$cells`          |data.frame (8983 x 29)     |Modal class, class probabilities, stability, and quantiles.                   |
+|`canape_mp$per_tree_codes` |integer matrix (8763 x 10) |Individual CANAPE class code recorded separately for each perturbed tree.     |
+|`canape_mp$raster`         |SpatRaster (12 layers)     |SpatRaster of modal_code, class_stability, class_entropy, and quantiles.      |
+|`canape_prob$summary`      |data.frame (6 x 4)         |Cell counts and occupied-land shares for threshold-free probabilistic CANAPE. | 
+
+|CANAPE class    | Binary (1 tree)| Perturbed (10 trees)| Probabilistic (5 strata)|
+|:---------------|---------------:|--------------------:|------------------------:|
+|Unoccupied      |             220|                  220|                        0|
+|Not significant |            5232|                 4504|                     2873|
+|Neo-endemism    |             491|                 1039|                     1963|
+|Paleo-endemism  |             326|                  440|                     1576|
+|Mixed endemism  |            1270|                 2780|                     2571|
+|Super-endemism  |            1444|                    0|                        0| 
+
+All ten trees retain the simulated topology. Node-age perturbations change their branch lengths. Mean `class_stability` across occupied Crete cells is 0.943. Shared randomisations can bias agreement with the modal class upwards at small draw counts. This summary describes sensitivity to branch lengths only.
+
+<div class="esm-tabs">
+<ul class="nav nav-tabs" role="tablist">
+  <li class="nav-item" role="presentation"><button class="nav-link active" id="esmtab-01-alpha-diversity-and-canape-2-1-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-2-1" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-2-1" aria-selected="true">Binary CANAPE (single tree)</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="esmtab-01-alpha-diversity-and-canape-2-2-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-2-2" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-2-2" aria-selected="false"><code>multiPhylo</code> consensus and stability under node-age perturbation</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="esmtab-01-alpha-diversity-and-canape-2-3-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-2-3" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-2-3" aria-selected="false">Probabilistic CANAPE (5 strata)</button></li>
+</ul>
+<div class="tab-content">
+<div class="tab-pane fade show active" id="esmtab-01-alpha-diversity-and-canape-2-1" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-2-1-tab">
+
+
+
+<details class="code-fold">
+<summary>Show binary CANAPE map code</summary>
+
+```r
+biodiv_map_canape(
+  canape_bin, relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, overlay_alpha = 0.66,
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+```
+
+</details>
+
+![Binary single-tree CANAPE evolutionary endemism centres across Crete draped over 250 m SwissTopo/Imhof relief, separating alpine neo-endemism on the summits from western palaeo- and mixed/super-endemism.](figures/01-alpha-diversity-and-canape/map-canape-bin-1.png){width=100% fig-alt="Map of Crete showing binary CANAPE endemism classes with orange neo-endemism on Lefka Ori, Mt. Psiloritis, and Mt. Dikti summits and blue/green/yellow palaeo-, mixed-, and super-endemism in western Crete."}
+
+
+</div>
+<div class="tab-pane fade" id="esmtab-01-alpha-diversity-and-canape-2-2" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-2-2-tab">
+
+
+
+<details class="code-fold">
+<summary>Show multiPhylo CANAPE map code</summary>
+
+```r
+p_mp_cls <- biodiv_map_canape(
+  canape_mp, relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, overlay_alpha = 0.66,
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_mp_stab <- biodiv_map_continuous(
+  canape_mp$raster[["class_stability"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = pal_hokusai1, limits = c(0.4, 1.0), overlay_alpha = 0.66,
+  legend_title = "(b) CANAPE class stability (10 perturbed trees)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_mp_cls / p_mp_stab
+```
+
+</details>
+
+![CANAPE for ten node-age perturbations of one tree. Panel (a) gives the modal class and panel (b) the proportion of trees assigned to that class in each cell.](figures/01-alpha-diversity-and-canape/map-canape-mp-1.png){width=100% fig-alt="The upper map shows modal classes and the lower map shows class stability on the same Crete grid."}
+
+
+</div>
+<div class="tab-pane fade" id="esmtab-01-alpha-diversity-and-canape-2-3" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-2-3-tab">
+
+
+
+<details class="code-fold">
+<summary>Show probabilistic CANAPE map code</summary>
+
+```r
+biodiv_map_canape(
+  canape_prob, relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, overlay_alpha = 0.66,
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+```
+
+</details>
+
+![Threshold-free probabilistic CANAPE (5 suitability strata) across Crete draped over 250 m SwissTopo/Imhof relief.](figures/01-alpha-diversity-and-canape/map-canape-prob-1.png){width=100% fig-alt="Map of Crete displaying threshold-free probabilistic CANAPE classes matching the core alpine neo-endemism and western palaeo/mixed endemism patterns without binary thresholding."}
+
+
+</div>
+</div>
+</div>
+
+## 5. Phylogenetic & functional SES, evolutionary rates, and disparity
+
+Standardised effect sizes test whether co-occurring species are more clustered (`SES < -1.96`) or more overdispersed (`SES > +1.96`) than expected given local richness (Webb et al., 2002; Kembel et al., 2010), while Jetz et al. (2012) tip diversification rate (`DR`) and phenotypic disparity (Title et al., 2022) separate rapid alpine radiations from ancient morphological relicts:
+
+$$
+\begin{aligned}
+\mathrm{SES}_i &= \frac{M_{\mathrm{obs},i} - \mu_{\mathrm{null},i}}{\sigma_{\mathrm{null},i}}, &
+\mathrm{DR}_s &= \left(\sum_{j=1}^{N_s} \frac{l_j}{2^{j-1}}\right)^{-1}
+\end{aligned}
+$$
+
+First we compute phylogenetic SES (`biodiv_ses_phylo()`), observed functional diversity (`biodiv_functional()`; Botta-Dukát, 2005; Laliberté & Legendre, 2010), and functional SES (`biodiv_ses_functional()`):
+
+
+```r
+ses_phylo <- biodiv_ses_phylo(
+  cube_cur, tree = crete_tree,
+  metrics = c("PD", "PE", "MPD", "MNTD"),
+  null_model = "curveball", n_rand = 99L,
+  burnin_trades = 2000L, thin_trades = 50L, n_chains = 4L,
+  as_raster = TRUE, seed = 205L, n_threads = 1L
+)
+func_div <- biodiv_functional(
+  cube_cur, traits = trait_df, dist_method = "gower",
+  as_raster = TRUE, n_threads = 1L
+)
+ses_func <- biodiv_ses_functional(
+  cube_cur, traits = trait_df, null_model = "trait_shuffle",
+  metrics = c("FDis", "RaoQ", "FD"), n_rand = 99L,
+  as_raster = TRUE, seed = 206L, n_threads = 1L
+)
+```
+
+Next we compute tip and community diversification rates (`biodiv_evol_rates()`), within-cell phenotypic disparity (`biodiv_disparity()`), and 3 x 3 moving-window disparity turnover (`biodiv_beta_disparity()`):
+
+
+```r
+evol_rates <- biodiv_evol_rates(
+  cube_cur, tree = crete_tree,
+  metrics = c("DR", "terminal_bl", "mean_patristic"),
+  summary_fun = "mean", as_raster = TRUE, n_threads = 1L
+)
+disp <- biodiv_disparity(
+  cube_cur, traits = trait_df, as_raster = TRUE, n_threads = 1L
+)
+beta_disp <- biodiv_beta_disparity(
+  cube_cur, traits = trait_df, radius_cells = 1L,
+  as_raster = TRUE, n_threads = 1L
+)
+```
+
+|Metric   | Median|    Min|    Max|
+|:--------|------:|------:|------:|
+|SES PD   | -0.552| -4.956|  2.265|
+|SES PE   |  0.574| -7.009| 38.512|
+|SES MPD  | -0.563| -5.352|  2.265|
+|FDis     |  0.347|  0.000|  2.262|
+|RaoQ     |  0.076|  0.000|  0.467|
+|SES FDis | -1.434| -2.406|  3.157| 
+
+Inspecting the top eight species in `evol_rates$tip_rates` confirms that alpine neo-endemics carry the highest diversification rates (`DR`), while western palaeo-endemics sit on long isolated branches:
+
+|Species           | Diversification rate (DR)| Equal-splits ED| Terminal branch length|
+|:-----------------|-------------------------:|---------------:|----------------------:|
+|Creta_psiloritica |                    0.0641|           15.60|                    2.1|
+|Creta_diktiana    |                    0.0641|           15.60|                    2.1|
+|Creta_orophila    |                    0.0635|           15.75|                    2.4|
+|Creta_lefkensis   |                    0.0635|           15.75|                    2.4|
+|Creta_rethymnii   |                    0.0471|           21.25|                   12.0|
+|Creta_heraklii    |                    0.0471|           21.25|                   12.0|
+|Creta_lasithii    |                    0.0345|           29.00|                   16.0|
+|Creta_sitiae      |                    0.0345|           29.00|                   16.0| 
+
+Calling the S3 `plot(ses_func)` method (documented under `?biodiv_null_plots`) delegates straight to `fastrelief::biodiv_plot_null()` to display the distribution of functional SES scores across Crete:
+
+
+<details class="code-fold">
+<summary>Show functional null diagnostic plot code</summary>
+
+```r
+plot(ses_func, metric = "FDis", font_family = font_fam) +
+  theme(
+    plot.background = element_rect(fill = "#FFFFFF", colour = NA),
+    panel.background = element_rect(fill = "#FFFFFF", colour = NA)
+  )
+```
+
+</details>
+
+![Null-model diagnostic plot generated directly via plot(ses_func) for functional dispersion (FDis) under trait-shuffle randomisation across Crete.](figures/01-alpha-diversity-and-canape/plot-null-diag-1.svg){width=100% fig-alt="The points and boxplot show standardised effects for functional dispersion across sites. The shaded band marks the normal approximation from -1.96 to +1.96."}
+
+Switch across the two tabs below to inspect spatial phylogenetic SES and functional dispersion alongside mean community diversification rate and morphological disparity turnover on 250 m Crete relief:
+
+<div class="esm-tabs">
+<ul class="nav nav-tabs" role="tablist">
+  <li class="nav-item" role="presentation"><button class="nav-link active" id="esmtab-01-alpha-diversity-and-canape-3-1-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-3-1" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-3-1" aria-selected="true"><code>SES PD</code> & functional dispersion (<code>FDis</code>)</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="esmtab-01-alpha-diversity-and-canape-3-2-tab" data-bs-toggle="tab" data-bs-target="#esmtab-01-alpha-diversity-and-canape-3-2" type="button" role="tab" aria-controls="esmtab-01-alpha-diversity-and-canape-3-2" aria-selected="false">Diversification rate (<code>DR</code>) & disparity turnover</button></li>
+</ul>
+<div class="tab-content">
+<div class="tab-pane fade show active" id="esmtab-01-alpha-diversity-and-canape-3-1" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-3-1-tab">
+
+
+
+<details class="code-fold">
+<summary>Show SES PD and FDis map code</summary>
+
+```r
+p_ses <- biodiv_map_continuous(
+  terra::clamp(ses_phylo$raster[["SES_PD"]], -3.5, 3.5),
+  relief = rel_crete, boundary = crete_boundary,
+  place_labels = crete_places, palette = pal_div,
+  limits = c(-3.5, 3.5), overlay_alpha = 0.66,
+  legend_title = "(a) Phylogenetic standardised effect size (SES PD)",
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_fdis <- biodiv_map_continuous(
+  func_div$raster[["FDis"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = pal_hokusai1,
+  limits = c(0, 2.4), breaks = seq(0, 2.4, by = 0.6),
+  overlay_alpha = 0.66,
+  legend_title = "(b) Functional dispersion (FDis)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_ses / p_fdis
+```
+
+</details>
+
+![Spatial community assembly across Crete: (a) phylogenetic standardised effect size (SES PD; warm red denotes phylogenetic clustering on cold summits) and (b) functional dispersion (FDis).](figures/01-alpha-diversity-and-canape/map-ses-fdis-1.png){width=100% fig-alt="Two vertically stacked Crete maps displaying phylogenetic clustering (negative red SES PD) on high mountain summits above and functional dispersion (FDis) peaking in mid-elevation contact belts below."}
+
+
+</div>
+<div class="tab-pane fade" id="esmtab-01-alpha-diversity-and-canape-3-2" role="tabpanel" aria-labelledby="esmtab-01-alpha-diversity-and-canape-3-2-tab">
+
+
+
+<details class="code-fold">
+<summary>Show DR and disparity turnover map code</summary>
+
+```r
+p_dr <- biodiv_map_continuous(
+  evol_rates$raster[["DR"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = spec_pal,
+  limits = c(0.02, 0.07), breaks = seq(0.02, 0.07, by = 0.01),
+  overlay_alpha = 0.66,
+  legend_title = "(a) Mean evolutionary diversification rate (DR)",
+  scalebar = TRUE, north_arrow = TRUE, furniture_loc = "bl",
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_bdisp <- biodiv_map_continuous(
+  beta_disp$raster[["disparityTurnover"]], relief = rel_crete,
+  boundary = crete_boundary, place_labels = crete_places,
+  palette = pal_hokusai1,
+  limits = c(0, 0.25), breaks = seq(0, 0.25, by = 0.05),
+  overlay_alpha = 0.66,
+  legend_title = "(b) Neighbourhood phenotypic disparity turnover (3 x 3)",
+  scalebar = FALSE, north_arrow = FALSE,
+  font_family = font_fam, n_threads = 1L
+)$plot
+
+p_dr / p_bdisp
+```
+
+</details>
+
+![Macroevolutionary and morphological geography of Crete: (a) mean community diversification rate (DR) peaking on high alpine massifs and (b) 3 x 3 neighbourhood phenotypic disparity turnover.](figures/01-alpha-diversity-and-canape/map-rates-disparity-1.png){width=100% fig-alt="Two vertically stacked Crete maps showing mean diversification rate peaking on Lefka Ori, Mt. Psiloritis, and Mt. Dikti above and 3 x 3 phenotypic disparity turnover tracing mountain flanks below."}
+
+
+</div>
+</div>
+</div>
+
+## Practical rules of thumb
+
+- **Pack once, reuse everywhere:** build `biodiv_as_cube(..., valid_cells = land_cells, binary_policy = "strict_binary")` upfront and reuse that slice across alpha, CANAPE, SES, rates, beta, and fragmentation workflows.
+- **Avoid raw binary stacking for richness:** constrain binary assemblages with `biodiv_sesam_prr()` or report threshold-free `biodiv_alpha_prob()` alongside binary metrics.
+- **Examine mixing and branch-length sensitivity.** Inspect the similarity trajectory and compare the single-tree and `multiPhylo` results at adequate draw counts.
+- **Pair `DR` with `PE` and traits:** high phylogenetic endemism arises from both young alpine radiations (high `DR`, neo-endemism) and ancient relicts (low `DR`, palaeo-endemism).
+
+## References
+
+- Botta-Dukát, Z. (2005). Rao's quadratic entropy as a measure of functional diversity based on multiple traits. *Journal of Vegetation Science*, 16(5), 533-540. https://doi.org/10.1111/j.1654-1103.2005.tb02393.x
+- D'Amen, M., Dubuis, A., Fernandes, R. F., Pottier, J., Pellissier, L., & Guisan, A. (2015). Using species richness and functional traits predictions to constrain assemblage predictions from stacked species distribution models. *Journal of Biogeography*, 42(7), 1255-1266. https://doi.org/10.1111/jbi.12485
+- Guisan, A., & Rahbek, C. (2011). SESAM - a new framework integrating macroecological and species distribution models for predicting spatio-temporal patterns of species assemblages. *Journal of Biogeography*, 38(8), 1433-1444. https://doi.org/10.1111/j.1365-2699.2011.02550.x
+- Jetz, W., Thomas, G. H., Joy, J. B., Hartmann, K., & Mooers, A. O. (2012). The global diversity of birds in space and time. *Nature*, 491(7424), 444-448. https://doi.org/10.1038/nature11631
+- Kembel, S. W., Cowan, P. D., Helmus, M. R., Cornwell, W. K., Morlon, H., Ackerly, D. D., Blomberg, S. P., & Webb, C. O. (2010). Picante: R tools for integrating phylogenies and ecology. *Bioinformatics*, 26(11), 1463-1464. https://doi.org/10.1093/bioinformatics/btq166
+- Kling, M. M. (2025). phylospatial: An R package for spatial phylogenetic analysis with quantitative community data. *Methods in Ecology and Evolution*, 16(6), 1075-1083. https://doi.org/10.1111/2041-210X.70056
+- Laliberté, E., & Legendre, P. (2010). A distance-based framework for measuring functional diversity from multiple traits. *Ecology*, 91(1), 299-305. https://doi.org/10.1890/08-2244.1
+- Mills, B. R. (2022). *MetBrewer* (R package version 0.2.0). CRAN. https://doi.org/10.32614/CRAN.package.MetBrewer
+- Mishler, B. D., Knerr, N., González-Orozco, C. E., Thornhill, A. H., Laffan, S. W., & Miller, J. T. (2014). Phylogenetic measures of biodiversity and neo- and paleo-endemism in Australian *Acacia*. *Nature Communications*, 5(1), 4473. https://doi.org/10.1038/ncomms5473
+- Nitta, J. H., Laffan, S. W., Mishler, B. D., & Iwasaki, W. (2023). canaper: Categorical analysis of neo- and paleo-endemism in R. *Ecography*, 2023(9), e06638. https://doi.org/10.1111/ecog.06638
+- Strona, G., Nappo, D., Boccacci, F., Fattorini, S., & San-Miguel-Ayanz, J. (2014). A fast and unbiased procedure to randomize ecological binary matrices with fixed row and column totals. *Nature Communications*, 5(1), 4114. https://doi.org/10.1038/ncomms5114
+- Title, P. O., Swiderski, D. L., & Zelditch, M. L. (2022). EcoPhyloMapper: An R package for integrating geographical ranges, phylogeny and morphology. *Methods in Ecology and Evolution*, 13(9), 1912-1922. https://doi.org/10.1111/2041-210X.13914
+- Webb, C. O., Ackerly, D. D., McPeek, M. A., & Donoghue, M. J. (2002). Phylogenies and community ecology. *Annual Review of Ecology and Systematics*, 33(1), 475-505. https://doi.org/10.1146/annurev.ecolsys.33.010802.150448

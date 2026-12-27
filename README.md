@@ -1,6 +1,8 @@
 # fastbiodiv <img src="man/figures/logo.png" align="right" height="138" alt="fastbiodiv hex logo" />
 
-**Website:** [kkougiou.github.io/fastbiodiv](https://kkougiou.github.io/fastbiodiv/) · [Get started](https://kkougiou.github.io/fastbiodiv/articles/fastbiodiv.html) · [Reference](https://kkougiou.github.io/fastbiodiv/reference/index.html) · [Benchmarks](https://kkougiou.github.io/fastbiodiv/BENCHMARKS.html) · [ESM-verse Hub](https://kkougiou.github.io/esmverse/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25688051.svg)](https://doi.org/10.5281/zenodo.25688051)
+
+**Website:** [kkougiou.github.io/fastbiodiv](https://kkougiou.github.io/fastbiodiv/) · [Get started](https://kkougiou.github.io/fastbiodiv/articles/fastbiodiv.html) · [Reference](https://kkougiou.github.io/fastbiodiv/reference/index.html) · [ESM-verse Hub](https://kkougiou.github.io/esmverse/)
 
 `fastbiodiv` provides `29` compiled C++17 / OpenMP functions for spatial macroecology, phylogenetic and functional diversity, CANAPE, beta and zeta diversity, bioregionalisation, hotspot transitions, landscape fragmentation, and protected-area coverage. It operates natively on 64-bit bit-packed range cubes (`esm_cube`), `terra::SpatRaster` objects, `sf` polygons, `ape::phylo` trees, and plain binary or continuous community matrices.
 
@@ -95,11 +97,11 @@ biodiv_map_canape(
 
 *Crete CANAPE plate produced by `biodiv_map_canape()` above (simulated flora and phylogeny over 250 m topography derived from Copernicus WorldDEM™-90).*
 
-## Ecosystem & Benchmarks
+## Ecosystem & Interoperability
 
 `fastbiodiv` builds upon and interoperates with the broader macroecological R ecosystem (including `canaper`, `phyloregion`, `phylospatial`, `nullcat`, `phyloraster`, `divraster`, `epm`, `ecospat`, `picante`, `FD`, `fundiversity`, `sfdep`, `spdep`, `SESraster`, `landscapemetrics`, `zetadiv`, and `exactextractr`) and is not intended to replace them. Use those dedicated packages directly whenever their interfaces or additional indices already fit your study.
 
-Reproducible runtime, memory, and numerical agreement comparisons are documented in [BENCHMARKS.md](BENCHMARKS.md). Full software acknowledgements and primary methodological citations live in [REFERENCES.md](REFERENCES.md) and can be generated from any returned object via `esmverse::esmverse_cite()`.
+Full software acknowledgements and primary methodological citations live in [REFERENCES.md](REFERENCES.md) and can be generated from any returned object via `esmverse::esmverse_cite()`.
 
 ## Documentation
 
@@ -107,7 +109,7 @@ Reproducible runtime, memory, and numerical agreement comparisons are documented
 - [1. Alpha diversity, SESAM PRR, CANAPE, SES, and evolutionary rates](https://kkougiou.github.io/fastbiodiv/articles/01-alpha-diversity-and-canape.html)
 - [2. Beta diversity, zeta decay, and bioregionalisation](https://kkougiou.github.io/fastbiodiv/articles/02-beta-zeta-and-bioregions.html)
 - [3. Hotspots, Getis-Ord Gi* transitions, fragmentation, and protected areas](https://kkougiou.github.io/fastbiodiv/articles/03-hotspots-fragmentation-and-pas.html)
-- [Function Reference](https://kkougiou.github.io/fastbiodiv/reference/index.html) · [Changelog](https://kkougiou.github.io/fastbiodiv/news/index.html) · [Benchmarks](https://kkougiou.github.io/fastbiodiv/BENCHMARKS.html) · [References](REFERENCES.md)
+- [Function Reference](https://kkougiou.github.io/fastbiodiv/reference/index.html) · [Changelog](https://kkougiou.github.io/fastbiodiv/news/index.html) · [References](REFERENCES.md)
 
 ## Data Attribution & Licence
 
